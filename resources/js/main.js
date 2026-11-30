@@ -19,6 +19,15 @@ import TextureJatsEditor from './components/TextureJatsEditor.vue';
 
 pkp.registry.registerComponent('TextureJatsEditor', TextureJatsEditor);
 
+// The XML viewer of the JATS tab only wraps at spaces: runs of tags without whitespace (common in the
+// references of a converted document) widen the panel past the screen. Let it wrap anywhere.
+if (!document.getElementById('texture-jats-viewer-wrap')) {
+	const style = document.createElement('style');
+	style.id = 'texture-jats-viewer-wrap';
+	style.textContent = '.filePanel__fileContent pre, .filePanel__fileContent code { overflow-wrap: anywhere; }';
+	document.head.appendChild(style);
+}
+
 // JATS tab of the publication (workflow > publication > JATS): the tab is a Vue component without
 // a store of its own, so the buttons are added after it in the primary items of the workflow store.
 pkp.registry.storeExtendFn('workflow', 'getPrimaryItems', (primaryItems, args) => {
