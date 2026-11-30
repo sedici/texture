@@ -95,3 +95,21 @@ msgstr "This version of the publication is published or scheduled: its JATS can 
 
 msgid "plugins.generic.texture.error.translationNotFound"
 msgstr "The JATS of the publication has no translation (sub-article) in the language \"{$lang}\"."
+
+msgid "plugins.generic.texture.jats.title"
+msgstr "Edit the JATS with Texture"
+
+msgid "plugins.generic.texture.jats.editMain"
+msgstr "{$language} (main article)"
+
+msgid "plugins.generic.texture.jats.editTranslation"
+msgstr "{$language} (translation)"
+
+msgid "plugins.generic.texture.jats.noJats"
+msgstr "This publication has no JATS file yet. Upload it in this tab or convert the DOCX file with docxConverter to edit it with Texture."
+
+msgid "plugins.generic.texture.jats.locked"
+msgstr "This version is published or scheduled: Texture opens the JATS but changes can not be saved. Create a new version to edit it."
+
+msgid "plugins.generic.texture.jats.loadError"
+msgstr "The JATS of the publication could not be read."

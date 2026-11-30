@@ -7,12 +7,42 @@
  *
  * @ingroup plugins_generic_texture
  *
- * @brief Vite main file: adds "Edit with Texture" to the XML files of the workflow file managers.
- *
- * As in OJS 3.4, the action is offered for XML files in the file lists of every workflow stage
- * (the XML converted by docxConverter lives in the copyediting stage). The workflow stage of the
- * file list is sent to the editor, which checks access against it.
+ * @brief Vite main file:
+ * - adds "Edit with Texture" to the XML files of the workflow file managers. As in OJS 3.4, the
+ *   action is offered for XML files in the file lists of every workflow stage. The workflow stage
+ *   of the file list is sent to the editor, which checks access against it.
+ * - adds one "Edit with Texture" button per language (main article and each translation
+ *   sub-article) to the JATS tab of the publication.
  */
+
+import TextureJatsEditor from './components/TextureJatsEditor.vue';
+
+pkp.registry.registerComponent('TextureJatsEditor', TextureJatsEditor);
+
+// JATS tab of the publication (workflow > publication > JATS): the tab is a Vue component without
+// a store of its own, so the buttons are added after it in the primary items of the workflow store.
+pkp.registry.storeExtendFn('workflow', 'getPrimaryItems', (primaryItems, args) => {
+	const menu = args?.selectedMenuState;
+	if (
+		menu?.primaryMenuItem !== 'publication' ||
+		menu?.secondaryMenuItem !== 'jats' ||
+		!args?.submission ||
+		!args?.selectedPublication ||
+		!Array.isArray(primaryItems)
+	) {
+		return primaryItems;
+	}
+	return [
+		...primaryItems,
+		{
+			component: 'TextureJatsEditor',
+			props: {
+				submission: args.submission,
+				publication: args.selectedPublication,
+			},
+		},
+	];
+});
 
 const FILE_MANAGER_NAMESPACES = [
 	'SUBMISSION_FILES',

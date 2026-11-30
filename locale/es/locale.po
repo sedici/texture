@@ -55,3 +55,24 @@ msgstr "Esta versión de la publicación está publicada o programada: su JATS n
 
 msgid "plugins.generic.texture.error.translationNotFound"
 msgstr "El JATS de la publicación no tiene una traducción (sub-article) en el idioma «{$lang}»."
+
+msgid "plugins.generic.texture.jats.title"
+msgstr "Editar el JATS con Texture"
+
+msgid "plugins.generic.texture.jats.editMain"
+msgstr "{$language} (artículo principal)"
+
+msgid "plugins.generic.texture.jats.editTranslation"
+msgstr "{$language} (traducción)"
+
+msgid "plugins.generic.texture.jats.noJats"
+msgstr "Esta publicación todavía no tiene un archivo JATS. Subilo en esta pestaña o convertí el DOCX con docxConverter para poder editarlo con Texture."
+
+msgid "plugins.generic.texture.jats.locked"
+msgstr "Esta versión está publicada o programada: Texture abre el JATS pero no podrá guardar cambios. Creá una versión nueva para editarlo."
+
+msgid "plugins.generic.texture.jats.loadError"
+msgstr "No se pudo leer el JATS de la publicación."
+
+msgid "plugins.generic.texture.error.fileNotFound"
+msgstr "No se encontró en el servidor el archivo XML asociado a este envío."
