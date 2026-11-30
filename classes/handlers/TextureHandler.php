@@ -20,14 +20,12 @@ use APP\core\Application;
 use APP\facades\Repo;
 use APP\handler\Handler;
 use APP\plugins\generic\texture\classes\DAR;
-use APP\plugins\generic\texture\classes\XMLAmpersandEscaper;
 use APP\plugins\generic\texture\TexturePlugin;
 use APP\publication\Publication;
 use APP\submission\Submission;
 use APP\template\TemplateManager;
-use DOMDocument;
-use DOMXPath;
 use Illuminate\Http\Response;
+use InvalidArgumentException;
 use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use PKP\db\DAORegistry;
 use PKP\file\FileManager;
@@ -40,6 +38,15 @@ class TextureHandler extends Handler
 	public Submission $submission;
 	public Publication $publication;
 	public TexturePlugin $plugin;
+
+	/** XML file being edited (a file of a workflow stage or the JATS of a publication) */
+	public ?SubmissionFile $submissionFile = null;
+
+	/** Whether the file being edited is the JATS of a publication */
+	public bool $isPublicationJats = false;
+
+	/** Language of the translation (sub-article) being edited; null for the main article */
+	public ?string $lang = null;
 
 	public function __construct(TexturePlugin $plugin)
 	{
@@ -58,7 +65,18 @@ class TextureHandler extends Handler
 	{
 		parent::initialize($request);
 		$this->submission = Repo::submission()->get((int)$request->getUserVar('submissionId'));
-		$this->publication = $this->submission->getLatestPublication();
+
+		// The JATS of a publication is edited in that publication (not always the latest one)
+		$this->submissionFile = $this->getRequestedFile($request);
+		$jatsPublication = $this->submissionFile ? $this->getJatsPublication($this->submissionFile) : null;
+		$this->isPublicationJats = $jatsPublication !== null;
+		$this->publication = $jatsPublication ?? $this->submission->getLatestPublication();
+
+		// lang (C3): absent or equal to the language of the publication -> main article
+		$requestedLang = DAR::normalizeLang((string)$request->getUserVar('lang'));
+		$mainLang = DAR::normalizeLang($this->publication->getData('locale') ?: $this->submission->getData('locale'));
+		$this->lang = ($requestedLang === null || $requestedLang === $mainLang) ? null : $requestedLang;
+
 		$this->setupTemplate($request);
 	}
 
@@ -67,11 +85,17 @@ class TextureHandler extends Handler
 	 */
 	public function authorize($request, &$args, $roleAssignments): bool
 	{
-		// The editor can be opened from the file lists of any workflow stage (as in OJS 3.4),
-		// so access is checked against the workflow stage the request comes from.
+		// Files of the workflow stages can be opened from the file lists of any stage (as in OJS 3.4),
+		// so access is checked against the workflow stage the request comes from. The JATS of a
+		// publication is checked against the production stage.
+		$stageId = (int)$request->getUserVar('stageId');
+		$submissionFile = $this->getRequestedFile($request);
+		if ($submissionFile && $this->getJatsPublication($submissionFile)) {
+			$stageId = WORKFLOW_STAGE_ID_PRODUCTION;
+		}
 		$this->addPolicy(
 			new WorkflowStageAccessPolicy(
-				$request, $args, $roleAssignments, 'submissionId', (int)$request->getUserVar('stageId'))
+				$request, $args, $roleAssignments, 'submissionId', $stageId)
 		);
 		return parent::authorize($request, $args, $roleAssignments);
 	}
@@ -81,30 +105,35 @@ class TextureHandler extends Handler
 	 */
 	public function editor($args, $request): string
 	{
-		$submissionFileId = (int)$request->getUserVar('submissionFileId');
-		$submissionFile = Repo::submissionFile()->get($submissionFileId);
+		$submissionFile = $this->submissionFile;
 		if (!$submissionFile || (int)$submissionFile->getData('submissionId') !== $this->submission->getId()) {
-			return response(__('api.404.resourceNotFound'), Response::HTTP_NOT_FOUND);
+			return $this->errorResponse(Response::HTTP_NOT_FOUND, __('api.404.resourceNotFound'));
 		}
-		$stageId = (int)$request->getUserVar('stageId');
+		$stageId = $this->isPublicationJats ? WORKFLOW_STAGE_ID_PRODUCTION : (int)$request->getUserVar('stageId');
 		$submissionId = $submissionFile->getData('submissionId');
-		if (!$submissionId || !$stageId || !$submissionFileId) {
-			return response(__('api.404.resourceNotFound'), Response::HTTP_NOT_FOUND);
+		if (!$submissionId || !$stageId) {
+			return $this->errorResponse(Response::HTTP_NOT_FOUND, __('api.404.resourceNotFound'));
 		}
 
 		$router = $request->getRouter();
-		$documentUrl = $router->url($request, null, 'texture', 'json', null, [
+		$documentUrl = $router->url($request, null, 'texture', 'json', null, array_filter([
 			'submissionId' => $submissionId,
-			'submissionFileId' => $submissionFileId,
-			'stageId' => $stageId
-		]);
+			'submissionFileId' => $submissionFile->getId(),
+			'stageId' => $stageId,
+			'lang' => $this->lang,
+		]));
+
+		$title = $this->getPublicationTitle() ?: __('plugins.generic.texture.name');
+		if ($this->lang) {
+			$title .= ' [' . $this->lang . ']';
+		}
 
 		$templateMgr = TemplateManager::getManager($request);
 		$templateMgr->assign([
 			'documentUrl' => $documentUrl,
 			'textureUrl' => $request->getBaseUrl() . '/' . $this->plugin->getPluginPath() . '/' . TexturePlugin::PLUGIN_URL,
 			'texturePluginUrl' => $request->getBaseUrl() . '/' . $this->plugin->getPluginPath(),
-			'title' => $this->publication->getLocalizedData('title') ?? __('plugins.generic.texture.name')
+			'title' => $title,
 		]);
 
 		return $templateMgr->fetch($this->plugin->getTemplateResource('editor.tpl'));
@@ -117,17 +146,40 @@ class TextureHandler extends Handler
 	{
 		$dar = new DAR();
 
-		$submissionFileId = (int)$request->getUserVar('submissionFileId');
-		$submissionFile = Repo::submissionFile()->get($submissionFileId);
+		$submissionFile = $this->submissionFile;
 		if (empty($submissionFile) || (int)$submissionFile->getData('submissionId') !== $this->submission->getId()) {
-			return response(__('api.404.resourceNotFound'), Response::HTTP_NOT_FOUND);
+			return $this->errorResponse(Response::HTTP_NOT_FOUND, __('api.404.resourceNotFound'));
+		}
+		$submissionFileId = $submissionFile->getId();
+		$method = $_SERVER['REQUEST_METHOD'];
+
+		// The JATS of a published or scheduled publication is read only (C7)
+		if (in_array($method, ['PUT', 'DELETE']) && $this->isPublicationLocked()) {
+			return $this->errorResponse(Response::HTTP_FORBIDDEN, __('plugins.generic.texture.error.publicationLocked'));
 		}
 
-		if ($_SERVER["REQUEST_METHOD"] === "DELETE") {
+		if ($method === "DELETE") {
 			$postData = file_get_contents('php://input');
 			$media = (array)json_decode($postData);
-			if (empty($media)) {
-				return response(__('api.404.resourceNotFound'), Response::HTTP_NOT_FOUND);
+			if (empty($media) || empty($media['fileName'])) {
+				return $this->errorResponse(Response::HTTP_NOT_FOUND, __('api.404.resourceNotFound'));
+			}
+
+			// Images of translations are stored with the language prefix
+			$fileNames = [strtolower(basename($media['fileName']))];
+			if ($this->lang) {
+				$fileNames[] = strtolower(DAR::prefixImageName(basename($media['fileName']), $this->lang));
+			}
+
+			// In the JATS of a publication, an image still referenced by another part of the
+			// document (another language) is kept
+			$keep = [];
+			if ($this->isPublicationJats) {
+				try {
+					$keep = $dar->getImagesOutsidePart(app()->get('file')->fs->read($submissionFile->getData('path')), $this->lang);
+				} catch (InvalidArgumentException $e) {
+					$keep = [];
+				}
 			}
 
 			$dependentFilesIterator = Repo::submissionFile()->getCollector()
@@ -138,28 +190,32 @@ class TextureHandler extends Handler
 				->getMany();
 
 			foreach ($dependentFilesIterator as $dependentFile) {
-				$fileName = $dependentFile->getLocalizedData('name');
-				if ($fileName == $media['fileName']) {
-					Repo::submissionFile()->delete($dependentFile->getId());
+				$fileName = strtolower(basename((string)$dependentFile->getLocalizedData('name')));
+				if (in_array($fileName, $fileNames, true) && !in_array($fileName, $keep, true)) {
+					Repo::submissionFile()->delete($dependentFile);
 				}
 			}
 
-			return response(__('common.ok'), Response::HTTP_OK);
+			return $this->okResponse();
 		}
 
-		if ($_SERVER["REQUEST_METHOD"] === "GET") {
+		if ($method === "GET") {
 			if (!app()->get('file')->fs->fileExists($submissionFile->getData('path'))) {
-				return response(__('plugins.generic.texture.error.fileNotFound'), Response::HTTP_NOT_FOUND);
+				return $this->errorResponse(Response::HTTP_NOT_FOUND, __('plugins.generic.texture.error.fileNotFound'));
 			}
-			$mediaBlob = $dar->createDarJson($dar, $request, $submissionFile);
+			try {
+				$mediaBlob = $dar->createDarJson($dar, $request, $submissionFile, $this->lang);
+			} catch (InvalidArgumentException $e) {
+				return $this->errorResponse(Response::HTTP_NOT_FOUND, __('plugins.generic.texture.error.translationNotFound', ['lang' => (string)$this->lang]));
+			}
 			header('Content-Type: application/json');
 			return json_encode($mediaBlob, JSON_UNESCAPED_SLASHES);
 		}
 
-		if ($_SERVER["REQUEST_METHOD"] === "PUT") {
+		if ($method === "PUT") {
 			$postData = file_get_contents('php://input');
 			if (empty($postData)) {
-				return response(__('api.404.resourceNotFound'), Response::HTTP_NOT_FOUND);
+				return $this->errorResponse(Response::HTTP_NOT_FOUND, __('api.404.resourceNotFound'));
 			}
 
 			$postDataJson = json_decode($postData);
@@ -172,15 +228,19 @@ class TextureHandler extends Handler
 				$extension = $fileManager->parseFileExtension($media["fileName"]);
 				$genreId = $this->getGenreId($request, $extension);
 				if (!$genreId) {
-					return response(__('api.404.resourceNotFound'), Response::HTTP_NOT_FOUND);
+					return $this->errorResponse(Response::HTTP_NOT_FOUND, __('api.404.resourceNotFound'));
 				}
 
-				$mediaBlob = base64_decode(preg_replace('#^data:\w+/\w+;base64,#i', '', $media["data"]));
+				// Images of a translation are named "{lang}-..." (the manuscript is rewritten the same way)
+				$fileName = basename($media['fileName']);
+				if ($this->lang) {
+					$fileName = DAR::prefixImageName($fileName, $this->lang);
+				}
+
+				$mediaBlob = base64_decode(preg_replace('#^data:\w+/[\w.+-]+;base64,#i', '', $media["data"]));
 				$tempMediaFile = tempnam(sys_get_temp_dir(), 'texture');
 				file_put_contents($tempMediaFile, $mediaBlob);
 
-				$fileManager = new FileManager();
-				$extension = $fileManager->parseFileExtension($media['fileName']);
 				$submissionDir = Repo::submissionFile()->getSubmissionDir($request->getContext()->getData('id'), $this->submission->getId());
 				$fileId = app()->get('file')->add($tempMediaFile, $submissionDir . '/' . bin2hex(random_bytes(32)) . '.' . $extension);
 				unlink($tempMediaFile);
@@ -189,21 +249,27 @@ class TextureHandler extends Handler
 				$newSubmissionFile = Repo::submissionFile()->newDataObject();
 				$newSubmissionFile->setData('fileId', $fileId);
 				// supportedSubmissionLocales is a list of locale codes: use the codes (not the list indexes) as keys
-				$newSubmissionFile->setData('name', array_fill_keys(array_values((array)$allowedLocales), $media["fileName"]));
+				$newSubmissionFile->setData('name', array_fill_keys(array_values((array)$allowedLocales), $fileName));
 				$newSubmissionFile->setData('submissionId', $this->submission->getId());
 				$newSubmissionFile->setData('uploaderUserId', $request->getUser()->getId());
 				$newSubmissionFile->setData('assocType', Application::ASSOC_TYPE_SUBMISSION_FILE);
-				$newSubmissionFile->setData('assocId', $submissionFile->getData('id'));
-				$newSubmissionFile->setData('genreId', $this->getGenreId($request, $extension));
+				$newSubmissionFile->setData('assocId', $submissionFileId);
+				$newSubmissionFile->setData('genreId', $genreId);
 				$newSubmissionFile->setData('fileStage', SubmissionFile::SUBMISSION_FILE_DEPENDENT);
 
 				Repo::submissionFile()->add($newSubmissionFile);
 			} elseif (!empty($resources) && isset($resources[TexturePlugin::DAR_MANUSCRIPT_FILE]) && is_object($resources[TexturePlugin::DAR_MANUSCRIPT_FILE])) {
-				$this->updateManuscriptFile($request, $resources, $this->submission, $submissionFile);
+				try {
+					if (!$this->updateManuscriptFile($request, $resources, $this->submission, $submissionFile)) {
+						return $this->errorResponse(Response::HTTP_NOT_FOUND, __('plugins.generic.texture.error.fileNotFound'));
+					}
+				} catch (InvalidArgumentException $e) {
+					return $this->errorResponse(Response::HTTP_BAD_REQUEST, $e->getMessage());
+				}
 			}
 		}
 
-		return response(__('common.ok'), Response::HTTP_OK);
+		return $this->okResponse();
 	}
 
 	/**
@@ -239,6 +305,79 @@ class TextureHandler extends Handler
 	}
 
 	/**
+	 * The XML file of the request: submissionFileId (editor, json) or assocId (media).
+	 */
+	protected function getRequestedFile($request): ?SubmissionFile
+	{
+		$submissionFileId = (int)($request->getUserVar('submissionFileId') ?: $request->getUserVar('assocId'));
+		return $submissionFileId ? Repo::submissionFile()->get($submissionFileId) : null;
+	}
+
+	/**
+	 * The publication whose JATS is $submissionFile (a SUBMISSION_FILE_JATS file assigned to a
+	 * publication of the same submission), or null when it is not the JATS of a publication.
+	 */
+	protected function getJatsPublication(SubmissionFile $submissionFile): ?Publication
+	{
+		if ((int)$submissionFile->getData('fileStage') !== SubmissionFile::SUBMISSION_FILE_JATS
+			|| (int)$submissionFile->getData('assocType') !== Application::ASSOC_TYPE_PUBLICATION) {
+			return null;
+		}
+		$publication = Repo::publication()->get((int)$submissionFile->getData('assocId'));
+		if (!$publication || (int)$publication->getData('submissionId') !== (int)$submissionFile->getData('submissionId')) {
+			return null;
+		}
+		return $publication;
+	}
+
+	/**
+	 * The JATS of a published or scheduled publication can not be modified: a new version is needed (C7).
+	 */
+	protected function isPublicationLocked(): bool
+	{
+		return $this->isPublicationJats && in_array(
+			(int)$this->publication->getData('status'),
+			[Submission::STATUS_PUBLISHED, Submission::STATUS_SCHEDULED],
+			true
+		);
+	}
+
+	/**
+	 * Title of the publication in the language being edited (or the localized title).
+	 */
+	protected function getPublicationTitle(): ?string
+	{
+		if ($this->lang) {
+			foreach ((array)$this->publication->getData('title') as $locale => $title) {
+				if ($title && DAR::normalizeLang((string)$locale) === $this->lang) {
+					return strip_tags($title);
+				}
+			}
+		}
+		$title = $this->publication->getLocalizedData('title');
+		return $title ? strip_tags($title) : null;
+	}
+
+	/**
+	 * Plain text response with an HTTP error status.
+	 */
+	protected function errorResponse(int $status, string $message): string
+	{
+		http_response_code($status);
+		header('Content-Type: text/plain; charset=utf-8');
+		return $message;
+	}
+
+	/**
+	 * Plain text OK response.
+	 */
+	protected function okResponse(): string
+	{
+		header('Content-Type: text/plain; charset=utf-8');
+		return __('common.ok');
+	}
+
+	/**
 	 * Get genre id.
 	 */
 	private function getGenreId($request, $extension): null|int
@@ -264,46 +403,27 @@ class TextureHandler extends Handler
 	}
 
 	/**
-	 * Update manuscript XML file.
+	 * Update the manuscript XML file with the manuscript saved by Texture.
+	 *
+	 * The edited parts (body and back of the main article, or of the sub-article of the language
+	 * being edited) are replaced in place, and the new content is stored as a new revision of the
+	 * same submission file (same submissionFileId, dependent files and revision history).
+	 *
+	 * @throws InvalidArgumentException when the XML is invalid or the translation does not exist
 	 */
 	private function updateManuscriptFile($request, $resources, $submission, $submissionFile): int
 	{
-		$modifiedDocument = new DOMDocument('1.0', 'utf-8');
-		$modifiedData = $resources[TexturePlugin::DAR_MANUSCRIPT_FILE]->data;
+		$modifiedData = (string)$resources[TexturePlugin::DAR_MANUSCRIPT_FILE]->data;
 		$context = $request->getContext();
-
-		// write metadata back from the original file
-		$modifiedDocument->loadXML($modifiedData);
-		$xpath = new DOMXpath($modifiedDocument);
 
 		if (!app()->get('file')->fs->fileExists($submissionFile->getData('path'))) {
 			return 0;
 		}
 		$manuscriptXml = app()->get('file')->fs->read($submissionFile->getData('path'));
-		$origDocument = new DOMDocument('1.0', 'utf-8');
-		$modifiedData = XMLAmpersandEscaper::escapeAmpersands($modifiedData);
-		$origDocument->loadXML($manuscriptXml);
-
-		$body = $origDocument->documentElement->getElementsByTagName('body')->item(0);
-		$origDocument->documentElement->removeChild($body);
-
-		$manuscriptBody = $xpath->query("//article/body");
-		foreach ($manuscriptBody as $content) {
-			$node = $origDocument->importNode($content, true);
-			$origDocument->documentElement->appendChild($node);
-		}
-
-		$back = $origDocument->documentElement->getElementsByTagName('back')->item(0);
-		$origDocument->documentElement->removeChild($back);
-
-		$manuscriptBack = $xpath->query("//article/back");
-		foreach ($manuscriptBack as $content) {
-			$node = $origDocument->importNode($content, true);
-			$origDocument->documentElement->appendChild($node);
-		}
+		$mergedXml = (new DAR())->mergeManuscript($manuscriptXml, $modifiedData, $this->lang);
 
 		$tempName = tempnam(sys_get_temp_dir(), 'texture');
-		file_put_contents($tempName, $origDocument->saveXML());
+		file_put_contents($tempName, $mergedXml);
 		$fileManager = new FileManager();
 		$extension = $fileManager->parseFileExtension($submissionFile->getData('path'));
 		$submissionDir = Repo::submissionFile()->getSubmissionDir($context->getData('id'), $submission->getData('id'));

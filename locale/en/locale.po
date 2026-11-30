@@ -89,3 +89,9 @@ msgstr "Add external File"
 
 msgid "plugins.generic.texture.error.fileNotFound"
 msgstr "The XML file associated with this submission could not be found on the server."
+
+msgid "plugins.generic.texture.error.publicationLocked"
+msgstr "This version of the publication is published or scheduled: its JATS can not be modified. Create a new version to edit it."
+
+msgid "plugins.generic.texture.error.translationNotFound"
+msgstr "The JATS of the publication has no translation (sub-article) in the language \"{$lang}\"."

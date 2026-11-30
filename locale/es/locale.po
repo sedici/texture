@@ -49,3 +49,9 @@ msgstr "Extraer archivo ZIP"
 
 msgid "plugins.generic.texture.name"
 msgstr "Texture"
+
+msgid "plugins.generic.texture.error.publicationLocked"
+msgstr "Esta versión de la publicación está publicada o programada: su JATS no se puede modificar. Creá una versión nueva para editarlo."
+
+msgid "plugins.generic.texture.error.translationNotFound"
+msgstr "El JATS de la publicación no tiene una traducción (sub-article) en el idioma «{$lang}»."
