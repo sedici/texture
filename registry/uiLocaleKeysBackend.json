@@ -4,6 +4,10 @@
   "plugins.generic.texture.jats.loadError",
   "plugins.generic.texture.jats.locked",
   "plugins.generic.texture.jats.noJats",
+  "plugins.generic.texture.jats.removeConfirm",
+  "plugins.generic.texture.jats.removeError",
+  "plugins.generic.texture.jats.removeTranslation",
+  "plugins.generic.texture.jats.removeTranslationLabel",
   "plugins.generic.texture.jats.title",
   "plugins.generic.texture.links.editWithTexture"
 ]

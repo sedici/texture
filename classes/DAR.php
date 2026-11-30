@@ -502,6 +502,57 @@ class DAR
 	}
 
 	/**
+	 * Remove the translation (sub-article) for $lang from the JATS.
+	 *
+	 * @return array{0: string, 1: string[]} the new XML and the basenames (lowercase) of the images that
+	 *   were referenced only by the removed translation (their dependent files can be deleted)
+	 * @throws InvalidArgumentException when $lang is the main article or there is no translation for it
+	 */
+	public function removeTranslation(string $xml, string $lang): array
+	{
+		$document = self::loadDocument($xml);
+		$translation = $this->findTargetTranslation($document, $lang);
+		if (!$translation) {
+			throw new InvalidArgumentException('The main article can not be removed');
+		}
+
+		$xpath = new DOMXPath($document);
+		$xpath->registerNamespace('xlink', self::XLINK_NS);
+		$images = [];
+		foreach ($xpath->query('.//*[self::graphic or self::inline-graphic][@xlink:href]', $translation) as $graphic) {
+			/** @var DOMElement $graphic */
+			$images[strtolower(basename($graphic->getAttributeNS(self::XLINK_NS, 'href')))] = true;
+		}
+
+		$translation->parentNode->removeChild($translation);
+		$newXml = $document->saveXML();
+
+		// Images still referenced by the rest of the document are kept
+		$stillUsed = [];
+		$remaining = new DOMXPath(self::loadDocument($newXml));
+		$remaining->registerNamespace('xlink', self::XLINK_NS);
+		foreach ($remaining->query('//*[self::graphic or self::inline-graphic][@xlink:href]') as $graphic) {
+			/** @var DOMElement $graphic */
+			$stillUsed[strtolower(basename($graphic->getAttributeNS(self::XLINK_NS, 'href')))] = true;
+		}
+
+		return [$newXml, array_values(array_diff(array_keys($images), array_keys($stillUsed)))];
+	}
+
+	/**
+	 * Two-letter language of the main article of a JATS (<article xml:lang>), null when absent.
+	 */
+	public static function getMainLang(string $xml): ?string
+	{
+		try {
+			$document = self::loadDocument($xml);
+		} catch (\Throwable $e) {
+			return null;
+		}
+		return self::normalizeLang($document->documentElement->getAttributeNS(self::XML_NS, 'lang'));
+	}
+
+	/**
 	 * The sub-article[@article-type='translation'] edited for $lang, or null for the main article
 	 * ($lang empty or equal to the xml:lang of the article).
 	 *

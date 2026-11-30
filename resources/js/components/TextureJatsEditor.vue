@@ -13,14 +13,31 @@
 				{{ t('plugins.generic.texture.jats.locked') }}
 			</p>
 			<div class="mt-2 flex flex-wrap gap-2">
-				<PkpButton
+				<span
 					v-for="item in items"
 					:key="item.lang || 'main'"
-					:is-secondary="!!item.lang"
-					@click="openTexture(item.lang)"
+					class="inline-flex gap-1"
 				>
-					{{ item.label }}
-				</PkpButton>
+					<PkpButton
+						:is-secondary="!!item.lang"
+						@click="openTexture(item.lang)"
+					>
+						{{ item.label }}
+					</PkpButton>
+					<PkpButton
+						v-if="item.lang && !isLocked"
+						:is-warnable="true"
+						:is-disabled="isRemoving"
+						:aria-label="
+							t('plugins.generic.texture.jats.removeTranslationLabel', {
+								language: languageName(item.lang),
+							})
+						"
+						@click="removeTranslation(item.lang)"
+					>
+						{{ t('plugins.generic.texture.jats.removeTranslation') }}
+					</PkpButton>
+				</span>
 			</div>
 		</template>
 	</div>
@@ -159,6 +176,40 @@ function openTexture(lang) {
 		params.set('lang', lang);
 	}
 	window.open(`${pageUrl.value}/editor?${params.toString()}`);
+}
+
+const isRemoving = ref(false);
+
+/** Remove the translation of a language from the JATS (sub-article), after confirming */
+async function removeTranslation(lang) {
+	const language = languageName(lang);
+	if (!window.confirm(t('plugins.generic.texture.jats.removeConfirm', {language}))) {
+		return;
+	}
+	isRemoving.value = true;
+	try {
+		const body = new FormData();
+		body.append('csrfToken', pkp.currentUser.csrfToken);
+		body.append('submissionId', props.submission.id);
+		body.append('submissionFileId', submissionFileId.value);
+		body.append('stageId', pkp.const.WORKFLOW_STAGE_ID_PRODUCTION);
+		body.append('lang', lang);
+		const response = await fetch(`${pageUrl.value}/removeTranslation`, {
+			method: 'POST',
+			body,
+			credentials: 'same-origin',
+		});
+		if (!response.ok) {
+			throw new Error((await response.text()) || String(response.status));
+		}
+		// The JATS panel of the tab is a core component: reload to show the new JATS
+		window.location.reload();
+	} catch (e) {
+		isRemoving.value = false;
+		window.alert(
+			t('plugins.generic.texture.jats.removeError', {message: e.message}),
+		);
+	}
 }
 
 // The JATS can change in the JATS tab or in Texture (another browser tab)

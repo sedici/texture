@@ -30,6 +30,7 @@ use Symfony\Component\HttpKernel\Exception\NotFoundHttpException;
 use PKP\db\DAORegistry;
 use PKP\file\FileManager;
 use PKP\security\authorization\WorkflowStageAccessPolicy;
+use PKP\security\Role;
 use PKP\submission\GenreDAO;
 use PKP\submissionFile\SubmissionFile;
 
@@ -56,6 +57,11 @@ class TextureHandler extends Handler
 		$this->addRoleAssignment(TexturePlugin::AUTHORIZED_ROLES,
 			['editor', 'json', 'media']
 		);
+		// Removing a translation from the JATS of the publication is an editorial decision
+		$this->addRoleAssignment(
+			[Role::ROLE_ID_MANAGER, Role::ROLE_ID_SUB_EDITOR, Role::ROLE_ID_ASSISTANT],
+			['removeTranslation']
+		);
 	}
 
 	/**
@@ -72,9 +78,12 @@ class TextureHandler extends Handler
 		$this->isPublicationJats = $jatsPublication !== null;
 		$this->publication = $jatsPublication ?? $this->submission->getLatestPublication();
 
-		// lang (C3): absent or equal to the language of the publication -> main article
+		// lang (C3): absent or equal to the language of the main article -> main article. The language of
+		// the main article is the one written in the JATS (<article xml:lang>), so that changing the
+		// submission language after converting does not swap the main article and the translations.
 		$requestedLang = DAR::normalizeLang((string)$request->getUserVar('lang'));
-		$mainLang = DAR::normalizeLang($this->publication->getData('locale') ?: $this->submission->getData('locale'));
+		$mainLang = $this->isPublicationJats ? $this->getJatsMainLang() : null;
+		$mainLang ??= DAR::normalizeLang($this->publication->getData('locale') ?: $this->submission->getData('locale'));
 		$this->lang = ($requestedLang === null || $requestedLang === $mainLang) ? null : $requestedLang;
 
 		$this->setupTemplate($request);
@@ -270,6 +279,77 @@ class TextureHandler extends Handler
 		}
 
 		return $this->okResponse();
+	}
+
+	/**
+	 * Remove a translation (sub-article) from the JATS of the publication, with the images only it used.
+	 * The JATS is saved as a new revision of the same file, as when saving in Texture.
+	 */
+	public function removeTranslation($args, $request): string
+	{
+		if (!$request->isPost() || !$request->checkCSRF()) {
+			return $this->errorResponse(Response::HTTP_FORBIDDEN, __('form.csrfInvalid'));
+		}
+		$submissionFile = $this->submissionFile;
+		if (!$submissionFile || !$this->isPublicationJats
+			|| (int)$submissionFile->getData('submissionId') !== $this->submission->getId()) {
+			return $this->errorResponse(Response::HTTP_NOT_FOUND, __('api.404.resourceNotFound'));
+		}
+		if ($this->isPublicationLocked()) {
+			return $this->errorResponse(Response::HTTP_FORBIDDEN, __('plugins.generic.texture.error.publicationLocked'));
+		}
+		if (!$this->lang || !app()->get('file')->fs->fileExists($submissionFile->getData('path'))) {
+			return $this->errorResponse(Response::HTTP_NOT_FOUND, __('plugins.generic.texture.error.translationNotFound'));
+		}
+
+		try {
+			[$newXml, $orphanImages] = (new DAR())->removeTranslation(
+				app()->get('file')->fs->read($submissionFile->getData('path')),
+				$this->lang
+			);
+		} catch (InvalidArgumentException $e) {
+			return $this->errorResponse(Response::HTTP_NOT_FOUND, __('plugins.generic.texture.error.translationNotFound'));
+		}
+
+		$tempName = tempnam(sys_get_temp_dir(), 'texture');
+		file_put_contents($tempName, $newXml);
+		$submissionDir = Repo::submissionFile()->getSubmissionDir($request->getContext()->getData('id'), $this->submission->getId());
+		$fileId = (int)app()->get('file')->add($tempName, $submissionDir . '/' . uniqid() . '.xml');
+		unlink($tempName);
+		Repo::submissionFile()->edit($submissionFile, [
+			'fileId' => $fileId,
+			'uploaderUserId' => $request->getUser()->getId()
+		]);
+
+		// Images referenced only by the removed translation
+		if ($orphanImages) {
+			$dependentFiles = Repo::submissionFile()->getCollector()
+				->filterByAssoc(Application::ASSOC_TYPE_SUBMISSION_FILE, [$submissionFile->getId()])
+				->filterBySubmissionIds([$this->submission->getId()])
+				->filterByFileStages([SubmissionFile::SUBMISSION_FILE_DEPENDENT])
+				->includeDependentFiles()
+				->getMany();
+			foreach ($dependentFiles as $dependentFile) {
+				$names = array_map(fn ($name) => strtolower(basename((string)$name)), array_filter((array)$dependentFile->getData('name')));
+				if (str_starts_with((string)$dependentFile->getData('mimetype'), 'image/') && array_intersect($names, $orphanImages)) {
+					Repo::submissionFile()->delete($dependentFile);
+				}
+			}
+		}
+
+		return $this->okResponse();
+	}
+
+	/**
+	 * Language of the main article written in the JATS being edited (<article xml:lang>), or null.
+	 */
+	protected function getJatsMainLang(): ?string
+	{
+		$path = $this->submissionFile?->getData('path');
+		if (!$path || !app()->get('file')->fs->fileExists($path)) {
+			return null;
+		}
+		return DAR::getMainLang(app()->get('file')->fs->read($path));
 	}
 
 	/**
