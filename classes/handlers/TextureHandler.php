@@ -364,6 +364,9 @@ class TextureHandler extends Handler
 	protected function errorResponse(int $status, string $message): string
 	{
 		http_response_code($status);
+		// OJS 3.5 sends the session cookies after the handler with the status code of this response
+		// (PKPSessionGuard::sendCookies), which would otherwise turn every error into a 200
+		app()->get(Response::class)->setStatusCode($status);
 		header('Content-Type: text/plain; charset=utf-8');
 		return $message;
 	}
