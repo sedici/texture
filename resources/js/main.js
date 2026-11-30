@@ -32,8 +32,8 @@ pkp.registry.storeExtendFn('workflow', 'getPrimaryItems', (primaryItems, args) =
 	) {
 		return primaryItems;
 	}
+	// Above the JATS file panel, so the edit buttons are visible without scrolling
 	return [
-		...primaryItems,
 		{
 			component: 'TextureJatsEditor',
 			props: {
@@ -41,6 +41,7 @@ pkp.registry.storeExtendFn('workflow', 'getPrimaryItems', (primaryItems, args) =
 				publication: args.selectedPublication,
 			},
 		},
+		...primaryItems,
 	];
 });
 
