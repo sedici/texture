@@ -22,19 +22,24 @@ use APP\plugins\generic\texture\TexturePlugin;
 use DOMDocument;
 use DOMElement;
 use DOMImplementation;
+use DOMNode;
 use DOMXPath;
+use InvalidArgumentException;
 use PKP\submissionFile\SubmissionFile;
 
 class DAR
 {
+	public const XML_NS = 'http://www.w3.org/XML/1998/namespace';
+	public const XLINK_NS = 'http://www.w3.org/1999/xlink';
+
 	/**
 	 * Creates a DAR JSON file.
 	 */
-	public function createDarJson(DAR $dar, $request, $submissionFile): array
+	public function createDarJson(DAR $dar, $request, $submissionFile, ?string $lang = null): array
 	{
 		$assets = [];
 		$manuscript = app()->get('file')->fs->read($submissionFile->getData('path'));
-		$manuscript = $dar->createManuscript($manuscript);
+		$manuscript = $dar->createManuscript($manuscript, $lang);
 
 		$contents = $dar->createManifest($manuscript, $assets);
 		$mediaInfos = $dar->createMediaInfo($request, $assets);
@@ -63,25 +68,31 @@ class DAR
 	}
 
 	/**
-	 * Create manuscript.
+	 * Create the editable manuscript for Texture.
+	 *
+	 * Without $lang (or with the language of the main article) the editable document has the
+	 * body and back of the main article. With the language of a translation it has the body of
+	 * the sub-article[@article-type='translation'][@xml:lang=$lang] and, so that its citations
+	 * resolve, a back with the references of the main article plus the sub-article's own back.
+	 *
+	 * @throws InvalidArgumentException when the XML is invalid or the translation does not exist
 	 */
-	public function createManuscript($manuscript): false|string
+	public function createManuscript($manuscript, ?string $lang = null): string
 	{
 		$domImpl = new DOMImplementation();
 		$dtd = $domImpl->createDocumentType("article", "-//NLM//DTD JATS (Z39.96) Journal Archiving and Interchange DTD v1.2 20190208//EN", "JATS-archivearticle1.dtd");
 		$editableManuscriptDom = $domImpl->createDocument("", "", $dtd);
 		$editableManuscriptDom->encoding = 'UTF-8';
 
-		$manuscriptXmlDom = new DOMDocument;
-		$manuscriptXmlDom->loadXML($manuscript);
-
+		$manuscriptXmlDom = self::loadDocument($manuscript);
 		$xpath = new DOMXpath($manuscriptXmlDom);
+		$translation = $this->findTargetTranslation($manuscriptXmlDom, $lang);
 
 		$article = $editableManuscriptDom->createElement('article');
 		foreach ($xpath->query('namespace::*', $manuscriptXmlDom->documentElement) as $node) {
 			$nodeName = $node->nodeName;
 			$nodeValue = $node->nodeValue;
-			if ($nodeName !== "xmlns:xlink") {
+			if ($nodeName !== "xmlns:xlink" && $nodeName !== "xmlns:xml") {
 				$article->setAttribute($nodeName, $nodeValue);
 			}
 		}
@@ -91,32 +102,475 @@ class DAR
 			"http://www.w3.org/1999/xlink"
 		);
 		$article->setAttribute("article-type", "research-article");
+		$documentLang = $translation
+			? $translation->getAttributeNS(self::XML_NS, 'lang')
+			: $manuscriptXmlDom->documentElement->getAttributeNS(self::XML_NS, 'lang');
+		if ($documentLang !== '') {
+			$article->setAttributeNS(self::XML_NS, 'xml:lang', $documentLang);
+		}
 
 		$editableManuscriptDom->appendChild($article);
 
 		$this->createEmptyMetadata($editableManuscriptDom, $article);
 
-		$manuscriptBody = $xpath->query("/article/body");
+		$manuscriptBody = $translation
+			? $xpath->query('body', $translation)
+			: $xpath->query("/article/body");
 		foreach ($manuscriptBody as $content) {
 			$node = $editableManuscriptDom->importNode($content, true);
 			$editableManuscriptDom->documentElement->appendChild($node);
 		}
 
-		$refTypes = ["mixed-citation", "element-citation"];
-		foreach ($refTypes as $ref) {
-			foreach ($xpath->query("/article/back/ref-list/ref/" . $ref . "") as $content) {
-				if (empty($content->getAttribute("publication-type"))) {
-					$content->setAttribute('publication-type', 'journal');
-				}
+		if ($translation) {
+			$back = $this->createTranslationBack($editableManuscriptDom, $xpath, $translation);
+			if ($back) {
+				$article->appendChild($back);
+			}
+		} else {
+			foreach ($xpath->query("/article/back") as $content) {
+				$node = $editableManuscriptDom->importNode($content, true);
+				$editableManuscriptDom->documentElement->appendChild($node);
 			}
 		}
-		$manuscriptBack = $xpath->query("/article/back");
-		foreach ($manuscriptBack as $content) {
-			$node = $editableManuscriptDom->importNode($content, true);
-			$editableManuscriptDom->documentElement->appendChild($node);
+
+		$editableXpath = new DOMXPath($editableManuscriptDom);
+		foreach ($editableXpath->query('/article/back/ref-list/ref/mixed-citation | /article/back/ref-list/ref/element-citation') as $citation) {
+			/** @var DOMElement $citation */
+			if (empty($citation->getAttribute('publication-type'))) {
+				$citation->setAttribute('publication-type', 'journal');
+			}
 		}
 
 		return $editableManuscriptDom->saveXML();
+	}
+
+	/**
+	 * Back of the editable document of a translation: a single ref-list with the references of the
+	 * main article followed by the references of the sub-article, and then the rest of the
+	 * sub-article's back (fn-group, ack...).
+	 */
+	protected function createTranslationBack(DOMDocument $target, DOMXPath $xpath, DOMElement $translation): ?DOMElement
+	{
+		$back = $target->createElement('back');
+		$refList = $target->createElement('ref-list');
+
+		$mainRefList = $xpath->query('/article/back/ref-list')->item(0);
+		$mainTitle = $mainRefList ? $xpath->query('title', $mainRefList)->item(0) : null;
+		$translationBack = $xpath->query('back', $translation)->item(0);
+		$translationRefList = $translationBack ? $xpath->query('ref-list', $translationBack)->item(0) : null;
+		$translationTitle = $translationRefList ? $xpath->query('title', $translationRefList)->item(0) : null;
+		$title = $translationTitle ?: $mainTitle;
+		if ($title) {
+			$refList->appendChild($target->importNode($title, true));
+		}
+		$refCount = 0;
+		foreach ($xpath->query('/article/back/ref-list/ref') as $ref) {
+			$refList->appendChild($target->importNode($ref, true));
+			$refCount++;
+		}
+		if ($translationRefList) {
+			foreach ($xpath->query('ref', $translationRefList) as $ref) {
+				$refList->appendChild($target->importNode($ref, true));
+				$refCount++;
+			}
+		}
+
+		$refListAdded = false;
+		if ($translationBack) {
+			foreach ($translationBack->childNodes as $child) {
+				if ($child->isSameNode($translationRefList)) {
+					if ($refCount) {
+						$back->appendChild($refList);
+					}
+					$refListAdded = true;
+					continue;
+				}
+				$back->appendChild($target->importNode($child, true));
+			}
+		}
+		if (!$refListAdded && $refCount) {
+			$back->appendChild($refList);
+		}
+
+		return $back->hasChildNodes() ? $back : null;
+	}
+
+	/**
+	 * Merge the manuscript saved by Texture into the stored JATS document.
+	 *
+	 * The edited parts are replaced in place, so the order of the document is kept (front, body,
+	 * back and the sub-articles after them):
+	 * - main article: /article/body and /article/back;
+	 * - translation: the body and back of its sub-article. The references of the main article are
+	 *   not written back to the sub-article (they are edited from the main article); references
+	 *   created in the translation stay in the back of the sub-article. Images of a translation
+	 *   are named "{lang}-...".
+	 * The ids of the replaced parts that collide with ids of the rest of the document are renumbered.
+	 *
+	 * @throws InvalidArgumentException when an XML is invalid or the translation does not exist
+	 */
+	public function mergeManuscript(string $originalXml, string $editedXml, ?string $lang = null): string
+	{
+		$origDocument = self::loadDocument($originalXml);
+		$editedDocument = self::loadDocument(XMLAmpersandEscaper::escapeAmpersands($editedXml));
+		$origXpath = new DOMXPath($origDocument);
+		$editedXpath = new DOMXPath($editedDocument);
+		$translation = $this->findTargetTranslation($origDocument, $lang);
+
+		$editedBody = $editedXpath->query('/article/body')->item(0);
+		$editedBack = $editedXpath->query('/article/back')->item(0);
+		$fragments = [];
+
+		if (!$translation) {
+			$article = $origDocument->documentElement;
+			if ($editedBody) {
+				$fragments[] = $this->replaceOrInsert(
+					$article,
+					$origXpath->query('/article/body')->item(0),
+					$origDocument->importNode($editedBody, true),
+					['back', 'sub-article', 'floats-group', 'response']
+				);
+			}
+			if ($editedBack) {
+				$fragments[] = $this->replaceOrInsert(
+					$article,
+					$origXpath->query('/article/back')->item(0),
+					$origDocument->importNode($editedBack, true),
+					['floats-group', 'sub-article', 'response']
+				);
+			}
+		} else {
+			$translationLang = $translation->getAttributeNS(self::XML_NS, 'lang');
+			if ($editedBody) {
+				$body = $origDocument->importNode($editedBody, true);
+				$this->prefixImageNames($body, $translationLang);
+				$fragments[] = $this->replaceOrInsert(
+					$translation,
+					$origXpath->query('body', $translation)->item(0),
+					$body,
+					['back', 'floats-group', 'sub-article', 'response']
+				);
+			}
+
+			$origBack = $origXpath->query('back', $translation)->item(0);
+			$back = $editedBack
+				? $this->filterTranslationBack($origDocument, $origXpath, $editedBack, $origBack)
+				: null;
+			if ($back) {
+				$this->prefixImageNames($back, $translationLang);
+				$fragments[] = $this->replaceOrInsert(
+					$translation,
+					$origBack,
+					$back,
+					['floats-group', 'sub-article', 'response']
+				);
+			} elseif ($editedBack && $origBack) {
+				// Everything left in the back was a reference of the main article
+				$translation->removeChild($origBack);
+			}
+		}
+
+		$this->renumberFragmentIds($origDocument, $fragments);
+
+		return $origDocument->saveXML();
+	}
+
+	/**
+	 * Back to store in the sub-article from the back saved by Texture: the references whose id is
+	 * a reference of the main article are left out.
+	 */
+	protected function filterTranslationBack(DOMDocument $origDocument, DOMXPath $origXpath, DOMElement $editedBack, ?DOMElement $origBack): ?DOMElement
+	{
+		$mainRefIds = [];
+		foreach ($origXpath->query('/article/back/ref-list/ref[@id]') as $ref) {
+			/** @var DOMElement $ref */
+			$mainRefIds[$ref->getAttribute('id')] = true;
+		}
+		$origRefList = $origBack ? $origXpath->query('ref-list', $origBack)->item(0) : null;
+		$origTitle = $origRefList ? $origXpath->query('title', $origRefList)->item(0) : null;
+
+		/** @var DOMElement $back */
+		$back = $origDocument->importNode($editedBack, true);
+		foreach (iterator_to_array($back->childNodes) as $child) {
+			if (!$child instanceof DOMElement || $child->nodeName !== 'ref-list') {
+				continue;
+			}
+			$refList = $origDocument->createElement('ref-list');
+			foreach (['id', 'content-type'] as $attribute) {
+				if ($child->hasAttribute($attribute)) {
+					$refList->setAttribute($attribute, $child->getAttribute($attribute));
+				}
+			}
+			if ($origTitle) {
+				$refList->appendChild($origTitle->cloneNode(true));
+			}
+			$hasRefs = false;
+			foreach (iterator_to_array($child->childNodes) as $item) {
+				if ($item instanceof DOMElement && $item->nodeName === 'ref') {
+					if (isset($mainRefIds[$item->getAttribute('id')])) {
+						continue;
+					}
+					$refList->appendChild($item);
+					$hasRefs = true;
+				}
+			}
+			if ($hasRefs) {
+				$back->replaceChild($refList, $child);
+			} else {
+				$back->removeChild($child);
+			}
+		}
+
+		foreach ($back->childNodes as $child) {
+			if ($child instanceof DOMElement) {
+				return $back;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Replace $current with $new in place; if there is no $current, insert $new before the first
+	 * child of $parent named in $insertBefore (or append it).
+	 */
+	protected function replaceOrInsert(DOMElement $parent, ?DOMNode $current, DOMNode $new, array $insertBefore): DOMNode
+	{
+		if ($current) {
+			$parent->replaceChild($new, $current);
+			return $new;
+		}
+		foreach ($parent->childNodes as $child) {
+			if ($child instanceof DOMElement && in_array($child->nodeName, $insertBefore, true)) {
+				$parent->insertBefore($new, $child);
+				return $new;
+			}
+		}
+		$parent->appendChild($new);
+		return $new;
+	}
+
+	/**
+	 * Give unique ids to the elements of the replaced fragments: an id that already exists in the
+	 * rest of the document gets the same non-numeric prefix and the next free number, and the
+	 * rid attributes of the fragments are rewritten.
+	 *
+	 * @param DOMNode[] $fragments
+	 * @return array<string,string> old id => new id
+	 */
+	public function renumberFragmentIds(DOMDocument $document, array $fragments): array
+	{
+		$xpath = new DOMXPath($document);
+		$isInFragment = function (DOMNode $node) use ($fragments): bool {
+			for ($current = $node; $current; $current = $current->parentNode) {
+				foreach ($fragments as $fragment) {
+					if ($current->isSameNode($fragment)) {
+						return true;
+					}
+				}
+			}
+			return false;
+		};
+
+		$usedIds = [];
+		$outsideIds = [];
+		foreach ($xpath->query('//*[@id]') as $element) {
+			/** @var DOMElement $element */
+			$id = $element->getAttribute('id');
+			$usedIds[$id] = true;
+			if (!$isInFragment($element)) {
+				$outsideIds[$id] = true;
+			}
+		}
+
+		$map = [];
+		foreach ($fragments as $fragment) {
+			foreach ($xpath->query('descendant-or-self::*[@id]', $fragment) as $element) {
+				/** @var DOMElement $element */
+				$id = $element->getAttribute('id');
+				if (!isset($outsideIds[$id])) {
+					continue;
+				}
+				if (!isset($map[$id])) {
+					$map[$id] = self::nextFreeId($id, $usedIds);
+					$usedIds[$map[$id]] = true;
+				}
+				$element->setAttribute('id', $map[$id]);
+			}
+		}
+
+		if ($map) {
+			foreach ($fragments as $fragment) {
+				foreach ($xpath->query('descendant-or-self::*[@rid]', $fragment) as $element) {
+					/** @var DOMElement $element */
+					$rids = preg_split('/\s+/', trim($element->getAttribute('rid')));
+					$element->setAttribute('rid', implode(' ', array_map(fn($rid) => $map[$rid] ?? $rid, $rids)));
+				}
+			}
+		}
+
+		return $map;
+	}
+
+	/**
+	 * Same non-numeric prefix + the next free number: fig1 -> fig7, sec-2 -> sec-9.
+	 */
+	public static function nextFreeId(string $id, array $usedIds): string
+	{
+		$prefix = preg_replace('/\d+$/', '', $id);
+		$max = 0;
+		$pattern = '/^' . preg_quote($prefix, '/') . '(\d+)$/';
+		foreach (array_keys($usedIds) as $usedId) {
+			if (preg_match($pattern, (string)$usedId, $matches)) {
+				$max = max($max, (int)$matches[1]);
+			}
+		}
+		do {
+			$candidate = $prefix . (++$max);
+		} while (isset($usedIds[$candidate]));
+		return $candidate;
+	}
+
+	/**
+	 * Images of a translation are named "{lang}-{name}": rewrite the xlink:href of the graphics
+	 * that do not have the prefix yet (for example, images uploaded from Texture).
+	 */
+	public function prefixImageNames(DOMNode $fragment, string $lang): void
+	{
+		if ($lang === '') {
+			return;
+		}
+		$xpath = new DOMXPath($fragment->ownerDocument);
+		$xpath->registerNamespace('xlink', self::XLINK_NS);
+		foreach ($xpath->query('descendant-or-self::*[self::graphic or self::inline-graphic][@xlink:href]', $fragment) as $graphic) {
+			/** @var DOMElement $graphic */
+			$href = $graphic->getAttributeNS(self::XLINK_NS, 'href');
+			$prefixed = self::prefixImageName($href, $lang);
+			if ($prefixed !== $href) {
+				$graphic->setAttributeNS(self::XLINK_NS, 'xlink:href', $prefixed);
+			}
+		}
+	}
+
+	/**
+	 * "image1.png" -> "en-image1.png" (no change for URLs or names that already have the prefix).
+	 */
+	public static function prefixImageName(string $name, string $lang): string
+	{
+		if ($name === '' || $lang === '' || preg_match('#^[a-z][a-z0-9+.-]*:#i', $name)) {
+			return $name;
+		}
+		$slash = strrpos($name, '/');
+		$dir = $slash === false ? '' : substr($name, 0, $slash + 1);
+		$base = $slash === false ? $name : substr($name, $slash + 1);
+		if (str_starts_with(strtolower($base), strtolower($lang) . '-')) {
+			return $name;
+		}
+		return $dir . $lang . '-' . $base;
+	}
+
+	/**
+	 * Basenames (lowercase) of the images referenced outside the part of the document edited for
+	 * $lang (main article: body and back; translation: body and back of its sub-article).
+	 */
+	public function getImagesOutsidePart(string $xml, ?string $lang = null): array
+	{
+		$document = self::loadDocument($xml);
+		$xpath = new DOMXPath($document);
+		$xpath->registerNamespace('xlink', self::XLINK_NS);
+		$translation = $this->findTargetTranslation($document, $lang);
+		$parts = $translation
+			? iterator_to_array($xpath->query('body | back', $translation))
+			: iterator_to_array($xpath->query('/article/body | /article/back'));
+
+		$names = [];
+		foreach ($xpath->query('//*[self::graphic or self::inline-graphic][@xlink:href]') as $graphic) {
+			/** @var DOMElement $graphic */
+			$inPart = false;
+			for ($current = $graphic; $current && !$inPart; $current = $current->parentNode) {
+				foreach ($parts as $part) {
+					if ($current->isSameNode($part)) {
+						$inPart = true;
+						break;
+					}
+				}
+			}
+			if (!$inPart) {
+				$names[strtolower(basename($graphic->getAttributeNS(self::XLINK_NS, 'href')))] = true;
+			}
+		}
+		return array_keys($names);
+	}
+
+	/**
+	 * The sub-article[@article-type='translation'] edited for $lang, or null for the main article
+	 * ($lang empty or equal to the xml:lang of the article).
+	 *
+	 * @throws InvalidArgumentException when there is no translation for $lang
+	 */
+	public function findTargetTranslation(DOMDocument $document, ?string $lang): ?DOMElement
+	{
+		$lang = self::normalizeLang($lang);
+		if ($lang === null) {
+			return null;
+		}
+		$xpath = new DOMXPath($document);
+		$translation = $xpath->query("/article/sub-article[@article-type='translation'][@xml:lang='{$lang}']")->item(0);
+		if ($translation instanceof DOMElement) {
+			return $translation;
+		}
+		if (self::normalizeLang($document->documentElement->getAttributeNS(self::XML_NS, 'lang')) === $lang) {
+			return null;
+		}
+		throw new InvalidArgumentException("There is no translation (sub-article) for the language {$lang}.");
+	}
+
+	/**
+	 * Languages of the document: xml:lang of the article first, then those of the translations.
+	 *
+	 * @return array{main: ?string, translations: string[]}
+	 */
+	public function getLanguages(string $xml): array
+	{
+		$document = self::loadDocument($xml);
+		$xpath = new DOMXPath($document);
+		$translations = [];
+		foreach ($xpath->query("/article/sub-article[@article-type='translation'][@xml:lang]") as $translation) {
+			/** @var DOMElement $translation */
+			$lang = self::normalizeLang($translation->getAttributeNS(self::XML_NS, 'lang'));
+			if ($lang !== null) {
+				$translations[] = $lang;
+			}
+		}
+		return [
+			'main' => self::normalizeLang($document->documentElement->getAttributeNS(self::XML_NS, 'lang')),
+			'translations' => array_values(array_unique($translations)),
+		];
+	}
+
+	/**
+	 * Two-letter language code of xml:lang from an OJS locale or a language code:
+	 * es -> es, pt_BR -> pt, en-US -> en. Null when empty or invalid.
+	 */
+	public static function normalizeLang(?string $localeOrLang): ?string
+	{
+		$lang = strtolower(explode('_', str_replace('-', '_', trim((string)$localeOrLang)))[0]);
+		return preg_match('/^[a-z]{2,3}$/', $lang) ? $lang : null;
+	}
+
+	/**
+	 * @throws InvalidArgumentException
+	 */
+	public static function loadDocument(string $xml): DOMDocument
+	{
+		$document = new DOMDocument('1.0', 'utf-8');
+		$previous = libxml_use_internal_errors(true);
+		$loaded = $xml !== '' && $document->loadXML($xml);
+		libxml_clear_errors();
+		libxml_use_internal_errors($previous);
+		if (!$loaded || !$document->documentElement) {
+			throw new InvalidArgumentException('Unable to load the XML document.');
+		}
+		return $document;
 	}
 
 	/**
