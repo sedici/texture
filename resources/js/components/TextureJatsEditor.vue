@@ -53,7 +53,9 @@ const props = defineProps({
 
 const {useLocalize} = pkp.modules.useLocalize;
 const {useUrl} = pkp.modules.useUrl;
+const {useModal} = pkp.modules.useModal;
 const {t} = useLocalize();
+const {openDialog} = useModal();
 const {pageUrl} = useUrl('texture');
 
 const isLoading = ref(false);
@@ -180,12 +182,32 @@ function openTexture(lang) {
 
 const isRemoving = ref(false);
 
-/** Remove the translation of a language from the JATS (sub-article), after confirming */
-async function removeTranslation(lang) {
+/** Ask for confirmation with the OJS dialog before removing the translation of a language */
+function removeTranslation(lang) {
 	const language = languageName(lang);
-	if (!window.confirm(t('plugins.generic.texture.jats.removeConfirm', {language}))) {
-		return;
-	}
+	openDialog({
+		name: 'textureRemoveTranslation',
+		title: t('plugins.generic.texture.jats.removeTranslationLabel', {language}),
+		message: t('plugins.generic.texture.jats.removeConfirm', {language}),
+		modalStyle: 'negative',
+		actions: [
+			{
+				label: t('plugins.generic.texture.jats.removeTranslation'),
+				isWarnable: true,
+				callback: (close) => {
+					close();
+					doRemoveTranslation(lang);
+				},
+			},
+			{
+				label: t('common.cancel'),
+				callback: (close) => close(),
+			},
+		],
+	});
+}
+
+async function doRemoveTranslation(lang) {
 	isRemoving.value = true;
 	try {
 		const body = new FormData();
@@ -206,8 +228,10 @@ async function removeTranslation(lang) {
 		window.location.reload();
 	} catch (e) {
 		isRemoving.value = false;
-		window.alert(
+		pkp.eventBus.$emit(
+			'notify',
 			t('plugins.generic.texture.jats.removeError', {message: e.message}),
+			'warning',
 		);
 	}
 }
