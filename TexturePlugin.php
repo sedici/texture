@@ -89,7 +89,8 @@ class TexturePlugin extends GenericPlugin
 	{
 		$templateMgr->addJavaScript(
 			'TexturePluginJs',
-			"{$request->getBaseUrl()}/{$this->getPluginPath()}/public/build/build.iife.js",
+			// Version from the file date: browsers get the new build as soon as it changes
+			"{$request->getBaseUrl()}/{$this->getPluginPath()}/public/build/build.iife.js?v=" . @filemtime(__DIR__ . '/public/build/build.iife.js'),
 			[
 				'inline' => false,
 				'contexts' => ['backend'],
