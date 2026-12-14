@@ -74,12 +74,16 @@ function normalizeLang(value) {
 	return /^[a-z]{2,3}$/.test(lang) ? lang : null;
 }
 
+/**
+ * Name of a language in the language of the interface, as written inside a sentence: lowercase in
+ * Spanish ("inglés"), capitalized in English ("English"), as Intl gives it.
+ */
 function languageName(lang) {
 	try {
 		const uiLocale = (document.documentElement.lang || 'en').replace('_', '-');
 		const name = new Intl.DisplayNames([uiLocale], {type: 'language'}).of(lang);
 		if (name && name !== lang) {
-			return name.charAt(0).toUpperCase() + name.slice(1);
+			return name;
 		}
 	} catch (e) {
 		// Intl.DisplayNames not available: fall back to the code
@@ -216,11 +220,14 @@ async function doRemoveTranslation(lang) {
 		body.append('submissionFileId', submissionFileId.value);
 		body.append('stageId', pkp.const.WORKFLOW_STAGE_ID_PRODUCTION);
 		body.append('lang', lang);
-		const response = await fetch(`${pageUrl.value}/removeTranslation`, {
-			method: 'POST',
-			body,
-			credentials: 'same-origin',
-		});
+		const post = (url) =>
+			fetch(url, {method: 'POST', body, credentials: 'same-origin'});
+		let response = await post(`${pageUrl.value}/removeTranslation`);
+		// OJS 3.5 answers a page request with a redirection to the same address when it has to set
+		// the locale cookie; the browser follows it with a GET and the POST is lost: send it again
+		for (let retry = 0; retry < 3 && response.redirected; retry++) {
+			response = await post(response.url);
+		}
 		if (!response.ok) {
 			throw new Error((await response.text()) || String(response.status));
 		}

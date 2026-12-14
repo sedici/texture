@@ -137,8 +137,26 @@ class TextureHandler extends Handler
 			$title .= ' [' . $this->lang . ']';
 		}
 
+		// Settings and texts for the editor page (editor.js): notices when the version is locked or a save fails
+		$editorSettings = [
+			'isLocked' => $this->isPublicationLocked(),
+			'isReadOnly' => !$this->canEditPublicationJats($request),
+			'labels' => [
+				'locked' => __('plugins.generic.texture.editor.locked'),
+				'readOnly' => __('plugins.generic.texture.editor.readOnly'),
+				'saved' => __('plugins.generic.texture.editor.saved'),
+				'saveError' => __('plugins.generic.texture.editor.saveError', ['message' => '{message}']),
+				'loadError' => __('plugins.generic.texture.editor.loadError', ['message' => '{message}']),
+				'httpError' => __('plugins.generic.texture.editor.httpError', ['status' => '{status}']),
+				'networkError' => __('plugins.generic.texture.editor.networkError'),
+				'close' => __('common.close'),
+				'enterFormula' => __('plugins.generic.texture.editor.enterFormula'),
+			],
+		];
+
 		$templateMgr = TemplateManager::getManager($request);
 		$templateMgr->assign([
+			'editorSettings' => json_encode($editorSettings, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
 			'documentUrl' => $documentUrl,
 			'textureUrl' => $request->getBaseUrl() . '/' . $this->plugin->getPluginPath() . '/' . TexturePlugin::PLUGIN_URL,
 			'texturePluginUrl' => $request->getBaseUrl() . '/' . $this->plugin->getPluginPath(),
@@ -162,9 +180,15 @@ class TextureHandler extends Handler
 		$submissionFileId = $submissionFile->getId();
 		$method = $_SERVER['REQUEST_METHOD'];
 
-		// The JATS of a published or scheduled publication is read only (C7)
-		if (in_array($method, ['PUT', 'DELETE']) && $this->isPublicationLocked()) {
-			return $this->errorResponse(Response::HTTP_FORBIDDEN, __('plugins.generic.texture.error.publicationLocked'));
+		// The JATS of a published or scheduled publication is read only (C7), and only who can edit the
+		// publication in OJS can change its JATS
+		if (in_array($method, ['PUT', 'DELETE'])) {
+			if ($this->isPublicationLocked()) {
+				return $this->errorResponse(Response::HTTP_FORBIDDEN, __('plugins.generic.texture.error.publicationLocked'));
+			}
+			if (!$this->canEditPublicationJats($request)) {
+				return $this->errorResponse(Response::HTTP_FORBIDDEN, __('api.submissions.403.userCantEdit'));
+			}
 		}
 
 		if ($method === "DELETE") {
@@ -254,6 +278,27 @@ class TextureHandler extends Handler
 				$fileId = app()->get('file')->add($tempMediaFile, $submissionDir . '/' . bin2hex(random_bytes(32)) . '.' . $extension);
 				unlink($tempMediaFile);
 
+				// The images are found by name: an image with the name of an existing dependent file
+				// replaces its content (a new revision) instead of adding a second file with that name
+				$existingFile = Repo::submissionFile()->getCollector()
+					->filterByAssoc(Application::ASSOC_TYPE_SUBMISSION_FILE, [$submissionFileId])
+					->filterBySubmissionIds([$this->submission->getId()])
+					->filterByFileStages([SubmissionFile::SUBMISSION_FILE_DEPENDENT])
+					->includeDependentFiles()
+					->getMany()
+					->first(fn ($file) => in_array(
+						strtolower($fileName),
+						array_map(fn ($name) => strtolower(basename((string)$name)), array_filter((array)$file->getData('name'))),
+						true
+					));
+				if ($existingFile) {
+					Repo::submissionFile()->edit($existingFile, [
+						'fileId' => $fileId,
+						'uploaderUserId' => $request->getUser()->getId(),
+					]);
+					return $this->okResponse();
+				}
+
 				$allowedLocales = $request->getContext()->getData('supportedSubmissionLocales');
 				$newSubmissionFile = Repo::submissionFile()->newDataObject();
 				$newSubmissionFile->setData('fileId', $fileId);
@@ -298,8 +343,11 @@ class TextureHandler extends Handler
 		if ($this->isPublicationLocked()) {
 			return $this->errorResponse(Response::HTTP_FORBIDDEN, __('plugins.generic.texture.error.publicationLocked'));
 		}
+		if (!$this->canEditPublicationJats($request)) {
+			return $this->errorResponse(Response::HTTP_FORBIDDEN, __('api.submissions.403.userCantEdit'));
+		}
 		if (!$this->lang || !app()->get('file')->fs->fileExists($submissionFile->getData('path'))) {
-			return $this->errorResponse(Response::HTTP_NOT_FOUND, __('plugins.generic.texture.error.translationNotFound'));
+			return $this->errorResponse(Response::HTTP_NOT_FOUND, __('plugins.generic.texture.error.translationNotFound', ['lang' => (string)$this->lang]));
 		}
 
 		try {
@@ -308,7 +356,7 @@ class TextureHandler extends Handler
 				$this->lang
 			);
 		} catch (InvalidArgumentException $e) {
-			return $this->errorResponse(Response::HTTP_NOT_FOUND, __('plugins.generic.texture.error.translationNotFound'));
+			return $this->errorResponse(Response::HTTP_NOT_FOUND, __('plugins.generic.texture.error.translationNotFound', ['lang' => (string)$this->lang]));
 		}
 
 		$tempName = tempnam(sys_get_temp_dir(), 'texture');
@@ -420,6 +468,20 @@ class TextureHandler extends Handler
 			[Submission::STATUS_PUBLISHED, Submission::STATUS_SCHEDULED],
 			true
 		);
+	}
+
+	/**
+	 * The JATS of a publication is part of the publication: as with the JATS API of OJS
+	 * (PublicationWritePolicy), it can be changed only by who can edit the publication (managers, and
+	 * participants with permission to change the metadata). Files of the workflow stages are not affected.
+	 */
+	protected function canEditPublicationJats($request): bool
+	{
+		if (!$this->isPublicationJats) {
+			return true;
+		}
+		$user = $request->getUser();
+		return $user && Repo::submission()->canEditPublication($this->submission->getId(), $user->getId());
 	}
 
 	/**
