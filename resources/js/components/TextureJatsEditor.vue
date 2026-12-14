@@ -220,11 +220,14 @@ async function doRemoveTranslation(lang) {
 		body.append('submissionFileId', submissionFileId.value);
 		body.append('stageId', pkp.const.WORKFLOW_STAGE_ID_PRODUCTION);
 		body.append('lang', lang);
-		const response = await fetch(`${pageUrl.value}/removeTranslation`, {
-			method: 'POST',
-			body,
-			credentials: 'same-origin',
-		});
+		const post = (url) =>
+			fetch(url, {method: 'POST', body, credentials: 'same-origin'});
+		let response = await post(`${pageUrl.value}/removeTranslation`);
+		// OJS 3.5 answers a page request with a redirection to the same address when it has to set
+		// the locale cookie; the browser follows it with a GET and the POST is lost: send it again
+		for (let retry = 0; retry < 3 && response.redirected; retry++) {
+			response = await post(response.url);
+		}
 		if (!response.ok) {
 			throw new Error((await response.text()) || String(response.status));
 		}
