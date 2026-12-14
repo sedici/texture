@@ -51,7 +51,7 @@ msgid "plugins.generic.texture.name"
 msgstr "Texture"
 
 msgid "plugins.generic.texture.error.publicationLocked"
-msgstr "Esta versión de la publicación está publicada o programada: su JATS no se puede modificar. Creá una versión nueva para editarlo."
+msgstr "Esta versión de la publicación está publicada o programada: su JATS no se puede modificar. Cree una versión nueva de la publicación para editarlo."
 
 msgid "plugins.generic.texture.error.translationNotFound"
 msgstr "El JATS de la publicación no tiene una traducción (sub-article) en el idioma «{$lang}»."
@@ -66,10 +66,10 @@ msgid "plugins.generic.texture.jats.editTranslation"
 msgstr "{$language} (traducción)"
 
 msgid "plugins.generic.texture.jats.noJats"
-msgstr "Esta publicación todavía no tiene un archivo JATS. Subilo en esta pestaña o convertí el DOCX con docxConverter para poder editarlo con Texture."
+msgstr "Esta publicación todavía no tiene un archivo JATS. Súbalo en esta pestaña o convierta el DOCX con docxConverter para poder editarlo con Texture."
 
 msgid "plugins.generic.texture.jats.locked"
-msgstr "Esta versión está publicada o programada: Texture abre el JATS pero no podrá guardar cambios. Creá una versión nueva para editarlo."
+msgstr "Esta versión está publicada o programada: Texture abre el JATS pero no podrá guardar cambios. Cree una versión nueva de la publicación para editarlo."
 
 msgid "plugins.generic.texture.jats.loadError"
 msgstr "No se pudo leer el JATS de la publicación."
@@ -106,6 +106,9 @@ msgstr "El servidor respondió con un error (HTTP {$status})."
 
 msgid "plugins.generic.texture.editor.networkError"
 msgstr "No se pudo conectar con el servidor. Revise la conexión y vuelva a intentarlo."
+
+msgid "plugins.generic.texture.editor.enterFormula"
+msgstr "Escriba la fórmula en TeX (por ejemplo, E = mc^2)"
 
 msgid "plugins.generic.texture.editor.readOnly"
 msgstr "No tiene permiso para modificar esta publicación: puede leer el JATS, pero los cambios no se podrán guardar."

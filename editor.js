@@ -36,6 +36,15 @@
 		return text;
 	}
 
+	// Labels that Texture uses without defining them (the placeholder of the formula editors showed
+	// "enter-formula"). Texture reads its configuration when the editor is mounted, after the page loads.
+	substanceTexture.Texture.registerPlugin({
+		name: 'ojs',
+		configure: function (config) {
+			config.addLabel('enter-formula', label('enterFormula'), {force: true});
+		},
+	});
+
 	/*
 	 * Notices above the editor. A notice of type "error" or "warning" stays until it is closed (or
 	 * replaced by a newer one); a notice of type "success" disappears after a few seconds.

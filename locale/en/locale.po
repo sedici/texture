@@ -91,7 +91,7 @@ msgid "plugins.generic.texture.error.fileNotFound"
 msgstr "The XML file associated with this submission could not be found on the server."
 
 msgid "plugins.generic.texture.error.publicationLocked"
-msgstr "This version of the publication is published or scheduled: its JATS can not be modified. Create a new version to edit it."
+msgstr "This version of the publication is published or scheduled: its JATS can not be modified. Create a new version of the publication to edit it."
 
 msgid "plugins.generic.texture.error.translationNotFound"
 msgstr "The JATS of the publication has no translation (sub-article) in the language \"{$lang}\"."
@@ -109,7 +109,7 @@ msgid "plugins.generic.texture.jats.noJats"
 msgstr "This publication has no JATS file yet. Upload it in this tab or convert the DOCX file with docxConverter to edit it with Texture."
 
 msgid "plugins.generic.texture.jats.locked"
-msgstr "This version is published or scheduled: Texture opens the JATS but changes can not be saved. Create a new version to edit it."
+msgstr "This version is published or scheduled: Texture opens the JATS but changes can not be saved. Create a new version of the publication to edit it."
 
 msgid "plugins.generic.texture.jats.loadError"
 msgstr "The JATS of the publication could not be read."
@@ -143,6 +143,9 @@ msgstr "The server answered with an error (HTTP {$status})."
 
 msgid "plugins.generic.texture.editor.networkError"
 msgstr "The server could not be reached. Check the connection and try again."
+
+msgid "plugins.generic.texture.editor.enterFormula"
+msgstr "Enter the formula in TeX (for example, E = mc^2)"
 
 msgid "plugins.generic.texture.editor.readOnly"
 msgstr "You are not allowed to modify this publication: you can read the JATS, but changes can not be saved."

@@ -74,12 +74,16 @@ function normalizeLang(value) {
 	return /^[a-z]{2,3}$/.test(lang) ? lang : null;
 }
 
+/**
+ * Name of a language in the language of the interface, as written inside a sentence: lowercase in
+ * Spanish ("inglés"), capitalized in English ("English"), as Intl gives it.
+ */
 function languageName(lang) {
 	try {
 		const uiLocale = (document.documentElement.lang || 'en').replace('_', '-');
 		const name = new Intl.DisplayNames([uiLocale], {type: 'language'}).of(lang);
 		if (name && name !== lang) {
-			return name.charAt(0).toUpperCase() + name.slice(1);
+			return name;
 		}
 	} catch (e) {
 		// Intl.DisplayNames not available: fall back to the code

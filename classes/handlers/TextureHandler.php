@@ -150,6 +150,7 @@ class TextureHandler extends Handler
 				'httpError' => __('plugins.generic.texture.editor.httpError', ['status' => '{status}']),
 				'networkError' => __('plugins.generic.texture.editor.networkError'),
 				'close' => __('common.close'),
+				'enterFormula' => __('plugins.generic.texture.editor.enterFormula'),
 			],
 		];
 
