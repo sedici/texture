@@ -142,6 +142,8 @@
 
 			if (getSettings().isLocked) {
 				notices.show('warning', label('locked'), {key: 'locked', closable: false});
+			} else if (getSettings().isReadOnly) {
+				notices.show('warning', label('readOnly'), {key: 'locked', closable: false});
 			}
 
 			// Verify the document is accessible before mounting the editor

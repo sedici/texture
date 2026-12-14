@@ -143,3 +143,6 @@ msgstr "The server answered with an error (HTTP {$status})."
 
 msgid "plugins.generic.texture.editor.networkError"
 msgstr "The server could not be reached. Check the connection and try again."
+
+msgid "plugins.generic.texture.editor.readOnly"
+msgstr "You are not allowed to modify this publication: you can read the JATS, but changes can not be saved."

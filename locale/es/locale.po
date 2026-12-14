@@ -106,3 +106,6 @@ msgstr "El servidor respondió con un error (HTTP {$status})."
 
 msgid "plugins.generic.texture.editor.networkError"
 msgstr "No se pudo conectar con el servidor. Revise la conexión y vuelva a intentarlo."
+
+msgid "plugins.generic.texture.editor.readOnly"
+msgstr "No tiene permiso para modificar esta publicación: puede leer el JATS, pero los cambios no se podrán guardar."
