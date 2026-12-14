@@ -239,10 +239,14 @@ class DAR
 				);
 			}
 			if ($editedBack) {
+				$back = $origDocument->importNode($editedBack, true);
+				$origRefList = $origXpath->query('/article/back/ref-list')->item(0);
+				$this->keepRefListTitle($back, $origRefList ? $origXpath->query('title', $origRefList)->item(0) : null);
+				$this->keepMixedCitations($back, $origXpath->query('/article/back/ref-list/ref[@id]'));
 				$fragments[] = $this->replaceOrInsert(
 					$article,
 					$origXpath->query('/article/back')->item(0),
-					$origDocument->importNode($editedBack, true),
+					$back,
 					['floats-group', 'sub-article', 'response']
 				);
 			}
@@ -318,8 +322,19 @@ class DAR
 					$refList->setAttribute($attribute, $child->getAttribute($attribute));
 				}
 			}
-			if ($origTitle) {
-				$refList->appendChild($origTitle->cloneNode(true));
+			// Texture drops the title of the reference list: keep the one the sub-article had (or the
+			// one saved by Texture, if any)
+			$editedTitle = null;
+			foreach ($child->childNodes as $item) {
+				if ($item instanceof DOMElement && $item->nodeName === 'title') {
+					$editedTitle = $item;
+					break;
+				}
+			}
+			if ($editedTitle) {
+				$refList->appendChild($editedTitle->cloneNode(true));
+			} elseif ($origTitle) {
+				$refList->appendChild($origDocument->importNode($origTitle, true));
 			}
 			$hasRefs = false;
 			foreach (iterator_to_array($child->childNodes) as $item) {
@@ -328,6 +343,9 @@ class DAR
 						continue;
 					}
 					$refList->appendChild($item);
+					if ($origBack) {
+						$this->keepMixedCitations($item, $origXpath->query('ref-list/ref[@id]', $origBack));
+					}
 					$hasRefs = true;
 				}
 			}
@@ -344,6 +362,115 @@ class DAR
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Texture keeps only the element-citation of a reference that has both an element-citation and a
+	 * mixed-citation (the formatted text, used by JATSParser and by the SciELO export). Put back the
+	 * stored mixed-citation of each reference of $node (a back or a ref) whose element-citation was not
+	 * changed in Texture; when it was changed, the stored text would be out of date and is left out.
+	 */
+	protected function keepMixedCitations(DOMNode $node, \DOMNodeList $origRefs): void
+	{
+		$byId = [];
+		foreach ($origRefs as $ref) {
+			/** @var DOMElement $ref */
+			$byId[$ref->getAttribute('id')] = $ref;
+		}
+		$refs = $node instanceof DOMElement && $node->nodeName === 'ref'
+			? [$node]
+			: iterator_to_array((new DOMXPath($node->ownerDocument))->query('descendant::ref[@id]', $node));
+		foreach ($refs as $ref) {
+			/** @var DOMElement $ref */
+			$origRef = $byId[$ref->getAttribute('id')] ?? null;
+			if (!$origRef || $this->childElements($ref, 'mixed-citation')) {
+				continue;
+			}
+			$origMixed = $this->childElements($origRef, 'mixed-citation');
+			$origElement = $this->childElements($origRef, 'element-citation');
+			$element = $this->childElements($ref, 'element-citation');
+			if (!$origMixed || count($origElement) !== 1 || count($element) !== 1
+				|| self::citationChanged($origElement[0], $element[0])) {
+				continue;
+			}
+			foreach ($origMixed as $mixed) {
+				$ref->appendChild($ref->ownerDocument->importNode($mixed, true));
+			}
+		}
+	}
+
+	/**
+	 * @return DOMElement[] the child elements of $parent named $name
+	 */
+	protected function childElements(DOMElement $parent, string $name): array
+	{
+		$elements = [];
+		foreach ($parent->childNodes as $child) {
+			if ($child instanceof DOMElement && $child->nodeName === $name) {
+				$elements[] = $child;
+			}
+		}
+		return $elements;
+	}
+
+	/**
+	 * Whether Texture changed an element-citation: a field with another value, or a new field with
+	 * content. The order of the fields, whitespace, empty fields and fields that Texture does not
+	 * support (it drops them, like <comment>) do not count as changes.
+	 */
+	protected static function citationChanged(DOMElement $original, DOMElement $edited): bool
+	{
+		$fields = function (DOMElement $citation): array {
+			$fields = [];
+			foreach ($citation->attributes as $attribute) {
+				if ($attribute->nodeName !== 'publication-type') {
+					$fields['@' . $attribute->nodeName][] = $attribute->nodeValue;
+				}
+			}
+			foreach ($citation->childNodes as $child) {
+				if ($child instanceof DOMElement) {
+					$value = preg_replace('/\s+/u', ' ', trim($child->textContent));
+					if ($value !== '') {
+						$fields[$child->nodeName][] = $value;
+					}
+				}
+			}
+			return array_map(function ($values) {
+				sort($values);
+				return $values;
+			}, $fields);
+		};
+		$originalFields = $fields($original);
+		foreach ($fields($edited) as $name => $values) {
+			if (($originalFields[$name] ?? null) !== $values) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Texture does not keep the <title> of the reference list (it only imports the <ref> elements): put
+	 * back the title of the stored reference list as the first child of the first ref-list of $back,
+	 * unless that ref-list already has a title.
+	 */
+	protected function keepRefListTitle(DOMNode $back, ?DOMNode $title): void
+	{
+		if (!$title) {
+			return;
+		}
+		foreach ($back->childNodes as $refList) {
+			if (!$refList instanceof DOMElement || $refList->nodeName !== 'ref-list') {
+				continue;
+			}
+			foreach ($refList->childNodes as $item) {
+				if ($item instanceof DOMElement && $item->nodeName === 'title') {
+					return;
+				}
+			}
+			$refList->insertBefore($back->ownerDocument->importNode($title, true), $refList->firstChild);
+			return;
+		}
 	}
 
 	/**
