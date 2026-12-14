@@ -39,10 +39,13 @@ class DAR
 	{
 		$assets = [];
 		$manuscript = app()->get('file')->fs->read($submissionFile->getData('path'));
+		$translationLang = $dar->findTargetTranslation(self::loadDocument($manuscript), $lang)
+			? self::normalizeLang($lang)
+			: null;
 		$manuscript = $dar->createManuscript($manuscript, $lang);
 
 		$contents = $dar->createManifest($manuscript, $assets);
-		$mediaInfos = $dar->createMediaInfo($request, $assets);
+		$mediaInfos = $dar->createMediaInfo($request, $assets, $translationLang ?? null);
 
 		$resources = [
 			TexturePlugin::DAR_MANIFEST_FILE => [
@@ -131,6 +134,10 @@ class DAR
 				$node = $editableManuscriptDom->importNode($content, true);
 				$editableManuscriptDom->documentElement->appendChild($node);
 			}
+		}
+
+		if ($translation) {
+			$this->unprefixImageNames($editableManuscriptDom->documentElement, $documentLang);
 		}
 
 		$editableXpath = new DOMXPath($editableManuscriptDom);
@@ -241,9 +248,19 @@ class DAR
 			}
 		} else {
 			$translationLang = $translation->getAttributeNS(self::XML_NS, 'lang');
+			// Images the translation already referenced without the prefix (shared with the main
+			// article, older documents) keep their name
+			$keepNames = [];
+			foreach ($origXpath->query('body | back', $translation) as $part) {
+				foreach ($this->getImageHrefs($part) as $href) {
+					if (self::prefixImageName($href, $translationLang) !== $href) {
+						$keepNames[$href] = true;
+					}
+				}
+			}
 			if ($editedBody) {
 				$body = $origDocument->importNode($editedBody, true);
-				$this->prefixImageNames($body, $translationLang);
+				$this->prefixImageNames($body, $translationLang, array_keys($keepNames));
 				$fragments[] = $this->replaceOrInsert(
 					$translation,
 					$origXpath->query('body', $translation)->item(0),
@@ -257,7 +274,7 @@ class DAR
 				? $this->filterTranslationBack($origDocument, $origXpath, $editedBack, $origBack)
 				: null;
 			if ($back) {
-				$this->prefixImageNames($back, $translationLang);
+				$this->prefixImageNames($back, $translationLang, array_keys($keepNames));
 				$fragments[] = $this->replaceOrInsert(
 					$translation,
 					$origBack,
@@ -434,7 +451,7 @@ class DAR
 	 * Images of a translation are named "{lang}-{name}": rewrite the xlink:href of the graphics
 	 * that do not have the prefix yet (for example, images uploaded from Texture).
 	 */
-	public function prefixImageNames(DOMNode $fragment, string $lang): void
+	public function prefixImageNames(DOMNode $fragment, string $lang, array $keep = []): void
 	{
 		if ($lang === '') {
 			return;
@@ -444,11 +461,75 @@ class DAR
 		foreach ($xpath->query('descendant-or-self::*[self::graphic or self::inline-graphic][@xlink:href]', $fragment) as $graphic) {
 			/** @var DOMElement $graphic */
 			$href = $graphic->getAttributeNS(self::XLINK_NS, 'href');
+			if (in_array($href, $keep, true)) {
+				continue;
+			}
 			$prefixed = self::prefixImageName($href, $lang);
 			if ($prefixed !== $href) {
 				$graphic->setAttributeNS(self::XLINK_NS, 'xlink:href', $prefixed);
 			}
 		}
+	}
+
+	/**
+	 * The editable document of a translation shows the images without the "{lang}-" prefix: Texture
+	 * gives a new image a name that is not used in the document, and it has to see the names as they
+	 * will be stored (uploading "image1.png" next to "en-image1.png" would otherwise replace it).
+	 * The prefix is added again when saving (prefixImageNames). A name is left as is when the name
+	 * without the prefix is also used in the document.
+	 */
+	public function unprefixImageNames(DOMNode $fragment, string $lang): void
+	{
+		$lang = (string)self::normalizeLang($lang);
+		if ($lang === '') {
+			return;
+		}
+		$hrefs = $this->getImageHrefs($fragment);
+		$xpath = new DOMXPath($fragment->ownerDocument);
+		$xpath->registerNamespace('xlink', self::XLINK_NS);
+		foreach ($xpath->query('descendant-or-self::*[self::graphic or self::inline-graphic][@xlink:href]', $fragment) as $graphic) {
+			/** @var DOMElement $graphic */
+			$href = $graphic->getAttributeNS(self::XLINK_NS, 'href');
+			$unprefixed = self::unprefixImageName($href, $lang);
+			if ($unprefixed !== $href && !in_array($unprefixed, $hrefs, true)) {
+				$graphic->setAttributeNS(self::XLINK_NS, 'xlink:href', $unprefixed);
+			}
+		}
+	}
+
+	/**
+	 * "en-image1.png" -> "image1.png" (no change for URLs or names without the prefix).
+	 */
+	public static function unprefixImageName(string $name, string $lang): string
+	{
+		if ($name === '' || $lang === '' || preg_match('#^[a-z][a-z0-9+.-]*:#i', $name)) {
+			return $name;
+		}
+		$slash = strrpos($name, '/');
+		$dir = $slash === false ? '' : substr($name, 0, $slash + 1);
+		$base = $slash === false ? $name : substr($name, $slash + 1);
+		$prefix = strtolower($lang) . '-';
+		if (!str_starts_with(strtolower($base), $prefix) || strlen($base) === strlen($prefix)) {
+			return $name;
+		}
+		return $dir . substr($base, strlen($prefix));
+	}
+
+	/**
+	 * xlink:href of the graphics and inline graphics of a part of the document.
+	 *
+	 * @return string[]
+	 */
+	public function getImageHrefs(DOMNode $fragment): array
+	{
+		$xpath = new DOMXPath($fragment instanceof DOMDocument ? $fragment : $fragment->ownerDocument);
+		$xpath->registerNamespace('xlink', self::XLINK_NS);
+		$hrefs = [];
+		foreach ($xpath->query('descendant-or-self::*[self::graphic or self::inline-graphic][@xlink:href]', $fragment) as $graphic) {
+			/** @var DOMElement $graphic */
+			$hrefs[] = $graphic->getAttributeNS(self::XLINK_NS, 'href');
+		}
+		return array_values(array_unique($hrefs));
 	}
 
 	/**
@@ -683,7 +764,7 @@ class DAR
 	/**
 	 * Build media info.
 	 */
-	public function createMediaInfo($request, $assets): array
+	public function createMediaInfo($request, $assets, ?string $lang = null): array
 	{
 		$infos = [];
 		$router = $request->getRouter();
@@ -715,7 +796,10 @@ class DAR
 			if (empty($asset['path'])) {
 				continue;
 			}
-			$dependentFile = $byBasename[strtolower(basename($asset['path']))] ?? null;
+			// In a translation the editor shows the images without the "{lang}-" prefix of the stored name
+			$baseName = strtolower(basename($asset['path']));
+			$dependentFile = ($lang ? ($byBasename[strtolower(self::prefixImageName($baseName, $lang))] ?? null) : null)
+				?? $byBasename[$baseName] ?? null;
 			if (!$dependentFile) {
 				continue;
 			}

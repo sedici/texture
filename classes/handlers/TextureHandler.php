@@ -278,6 +278,27 @@ class TextureHandler extends Handler
 				$fileId = app()->get('file')->add($tempMediaFile, $submissionDir . '/' . bin2hex(random_bytes(32)) . '.' . $extension);
 				unlink($tempMediaFile);
 
+				// The images are found by name: an image with the name of an existing dependent file
+				// replaces its content (a new revision) instead of adding a second file with that name
+				$existingFile = Repo::submissionFile()->getCollector()
+					->filterByAssoc(Application::ASSOC_TYPE_SUBMISSION_FILE, [$submissionFileId])
+					->filterBySubmissionIds([$this->submission->getId()])
+					->filterByFileStages([SubmissionFile::SUBMISSION_FILE_DEPENDENT])
+					->includeDependentFiles()
+					->getMany()
+					->first(fn ($file) => in_array(
+						strtolower($fileName),
+						array_map(fn ($name) => strtolower(basename((string)$name)), array_filter((array)$file->getData('name'))),
+						true
+					));
+				if ($existingFile) {
+					Repo::submissionFile()->edit($existingFile, [
+						'fileId' => $fileId,
+						'uploaderUserId' => $request->getUser()->getId(),
+					]);
+					return $this->okResponse();
+				}
+
 				$allowedLocales = $request->getContext()->getData('supportedSubmissionLocales');
 				$newSubmissionFile = Repo::submissionFile()->newDataObject();
 				$newSubmissionFile->setData('fileId', $fileId);
