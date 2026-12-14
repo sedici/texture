@@ -137,8 +137,23 @@ class TextureHandler extends Handler
 			$title .= ' [' . $this->lang . ']';
 		}
 
+		// Settings and texts for the editor page (editor.js): notices when the version is locked or a save fails
+		$editorSettings = [
+			'isLocked' => $this->isPublicationLocked(),
+			'labels' => [
+				'locked' => __('plugins.generic.texture.editor.locked'),
+				'saved' => __('plugins.generic.texture.editor.saved'),
+				'saveError' => __('plugins.generic.texture.editor.saveError', ['message' => '{message}']),
+				'loadError' => __('plugins.generic.texture.editor.loadError', ['message' => '{message}']),
+				'httpError' => __('plugins.generic.texture.editor.httpError', ['status' => '{status}']),
+				'networkError' => __('plugins.generic.texture.editor.networkError'),
+				'close' => __('common.close'),
+			],
+		];
+
 		$templateMgr = TemplateManager::getManager($request);
 		$templateMgr->assign([
+			'editorSettings' => json_encode($editorSettings, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES),
 			'documentUrl' => $documentUrl,
 			'textureUrl' => $request->getBaseUrl() . '/' . $this->plugin->getPluginPath() . '/' . TexturePlugin::PLUGIN_URL,
 			'texturePluginUrl' => $request->getBaseUrl() . '/' . $this->plugin->getPluginPath(),

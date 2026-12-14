@@ -88,3 +88,21 @@ msgstr "Se va a quitar del JATS la traducción al {$language}, con las imágenes
 
 msgid "plugins.generic.texture.jats.removeError"
 msgstr "No se pudo quitar la traducción: {$message}"
+
+msgid "plugins.generic.texture.editor.locked"
+msgstr "Esta versión de la publicación está publicada o programada: puede leer el JATS, pero los cambios no se podrán guardar. Para editarlo, cree una versión nueva de la publicación en el flujo de trabajo y abra Texture desde la pestaña «XML JATS» de esa versión."
+
+msgid "plugins.generic.texture.editor.saved"
+msgstr "Los cambios se guardaron."
+
+msgid "plugins.generic.texture.editor.saveError"
+msgstr "No se pudieron guardar los cambios. {$message} Los cambios siguen en el editor: no cierre esta pestaña si no quiere perderlos."
+
+msgid "plugins.generic.texture.editor.loadError"
+msgstr "No se pudo abrir el archivo XML. {$message}"
+
+msgid "plugins.generic.texture.editor.httpError"
+msgstr "El servidor respondió con un error (HTTP {$status})."
+
+msgid "plugins.generic.texture.editor.networkError"
+msgstr "No se pudo conectar con el servidor. Revise la conexión y vuelva a intentarlo."

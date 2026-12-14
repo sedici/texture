@@ -125,3 +125,21 @@ msgstr "The {$language} translation will be removed from the JATS, with the imag
 
 msgid "plugins.generic.texture.jats.removeError"
 msgstr "The translation could not be removed: {$message}"
+
+msgid "plugins.generic.texture.editor.locked"
+msgstr "This version of the publication is published or scheduled: you can read the JATS, but changes can not be saved. To edit it, create a new version of the publication in the workflow and open Texture from the \"JATS XML\" tab of that version."
+
+msgid "plugins.generic.texture.editor.saved"
+msgstr "The changes were saved."
+
+msgid "plugins.generic.texture.editor.saveError"
+msgstr "The changes could not be saved. {$message} The changes are still in the editor: do not close this tab if you want to keep them."
+
+msgid "plugins.generic.texture.editor.loadError"
+msgstr "The XML file could not be opened. {$message}"
+
+msgid "plugins.generic.texture.editor.httpError"
+msgstr "The server answered with an error (HTTP {$status})."
+
+msgid "plugins.generic.texture.editor.networkError"
+msgstr "The server could not be reached. Check the connection and try again."
