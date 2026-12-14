@@ -347,7 +347,7 @@ class TextureHandler extends Handler
 			return $this->errorResponse(Response::HTTP_FORBIDDEN, __('api.submissions.403.userCantEdit'));
 		}
 		if (!$this->lang || !app()->get('file')->fs->fileExists($submissionFile->getData('path'))) {
-			return $this->errorResponse(Response::HTTP_NOT_FOUND, __('plugins.generic.texture.error.translationNotFound'));
+			return $this->errorResponse(Response::HTTP_NOT_FOUND, __('plugins.generic.texture.error.translationNotFound', ['lang' => (string)$this->lang]));
 		}
 
 		try {
@@ -356,7 +356,7 @@ class TextureHandler extends Handler
 				$this->lang
 			);
 		} catch (InvalidArgumentException $e) {
-			return $this->errorResponse(Response::HTTP_NOT_FOUND, __('plugins.generic.texture.error.translationNotFound'));
+			return $this->errorResponse(Response::HTTP_NOT_FOUND, __('plugins.generic.texture.error.translationNotFound', ['lang' => (string)$this->lang]));
 		}
 
 		$tempName = tempnam(sys_get_temp_dir(), 'texture');
