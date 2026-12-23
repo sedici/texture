@@ -39,10 +39,13 @@ class DAR
 	{
 		$assets = [];
 		$manuscript = app()->get('file')->fs->read($submissionFile->getData('path'));
+		$translationLang = $dar->findTargetTranslation(self::loadDocument($manuscript), $lang)
+			? self::normalizeLang($lang)
+			: null;
 		$manuscript = $dar->createManuscript($manuscript, $lang);
 
 		$contents = $dar->createManifest($manuscript, $assets);
-		$mediaInfos = $dar->createMediaInfo($request, $assets);
+		$mediaInfos = $dar->createMediaInfo($request, $assets, $translationLang ?? null);
 
 		$resources = [
 			TexturePlugin::DAR_MANIFEST_FILE => [
@@ -131,6 +134,10 @@ class DAR
 				$node = $editableManuscriptDom->importNode($content, true);
 				$editableManuscriptDom->documentElement->appendChild($node);
 			}
+		}
+
+		if ($translation) {
+			$this->unprefixImageNames($editableManuscriptDom->documentElement, $documentLang);
 		}
 
 		$editableXpath = new DOMXPath($editableManuscriptDom);
@@ -232,18 +239,32 @@ class DAR
 				);
 			}
 			if ($editedBack) {
+				$back = $origDocument->importNode($editedBack, true);
+				$origRefList = $origXpath->query('/article/back/ref-list')->item(0);
+				$this->keepRefListTitle($back, $origRefList ? $origXpath->query('title', $origRefList)->item(0) : null);
+				$this->keepMixedCitations($back, $origXpath->query('/article/back/ref-list/ref[@id]'));
 				$fragments[] = $this->replaceOrInsert(
 					$article,
 					$origXpath->query('/article/back')->item(0),
-					$origDocument->importNode($editedBack, true),
+					$back,
 					['floats-group', 'sub-article', 'response']
 				);
 			}
 		} else {
 			$translationLang = $translation->getAttributeNS(self::XML_NS, 'lang');
+			// Images the translation already referenced without the prefix (shared with the main
+			// article, older documents) keep their name
+			$keepNames = [];
+			foreach ($origXpath->query('body | back', $translation) as $part) {
+				foreach ($this->getImageHrefs($part) as $href) {
+					if (self::prefixImageName($href, $translationLang) !== $href) {
+						$keepNames[$href] = true;
+					}
+				}
+			}
 			if ($editedBody) {
 				$body = $origDocument->importNode($editedBody, true);
-				$this->prefixImageNames($body, $translationLang);
+				$this->prefixImageNames($body, $translationLang, array_keys($keepNames));
 				$fragments[] = $this->replaceOrInsert(
 					$translation,
 					$origXpath->query('body', $translation)->item(0),
@@ -257,7 +278,7 @@ class DAR
 				? $this->filterTranslationBack($origDocument, $origXpath, $editedBack, $origBack)
 				: null;
 			if ($back) {
-				$this->prefixImageNames($back, $translationLang);
+				$this->prefixImageNames($back, $translationLang, array_keys($keepNames));
 				$fragments[] = $this->replaceOrInsert(
 					$translation,
 					$origBack,
@@ -301,8 +322,19 @@ class DAR
 					$refList->setAttribute($attribute, $child->getAttribute($attribute));
 				}
 			}
-			if ($origTitle) {
-				$refList->appendChild($origTitle->cloneNode(true));
+			// Texture drops the title of the reference list: keep the one the sub-article had (or the
+			// one saved by Texture, if any)
+			$editedTitle = null;
+			foreach ($child->childNodes as $item) {
+				if ($item instanceof DOMElement && $item->nodeName === 'title') {
+					$editedTitle = $item;
+					break;
+				}
+			}
+			if ($editedTitle) {
+				$refList->appendChild($editedTitle->cloneNode(true));
+			} elseif ($origTitle) {
+				$refList->appendChild($origDocument->importNode($origTitle, true));
 			}
 			$hasRefs = false;
 			foreach (iterator_to_array($child->childNodes) as $item) {
@@ -311,6 +343,9 @@ class DAR
 						continue;
 					}
 					$refList->appendChild($item);
+					if ($origBack) {
+						$this->keepMixedCitations($item, $origXpath->query('ref-list/ref[@id]', $origBack));
+					}
 					$hasRefs = true;
 				}
 			}
@@ -327,6 +362,115 @@ class DAR
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Texture keeps only the element-citation of a reference that has both an element-citation and a
+	 * mixed-citation (the formatted text, used by JATSParser and by the SciELO export). Put back the
+	 * stored mixed-citation of each reference of $node (a back or a ref) whose element-citation was not
+	 * changed in Texture; when it was changed, the stored text would be out of date and is left out.
+	 */
+	protected function keepMixedCitations(DOMNode $node, \DOMNodeList $origRefs): void
+	{
+		$byId = [];
+		foreach ($origRefs as $ref) {
+			/** @var DOMElement $ref */
+			$byId[$ref->getAttribute('id')] = $ref;
+		}
+		$refs = $node instanceof DOMElement && $node->nodeName === 'ref'
+			? [$node]
+			: iterator_to_array((new DOMXPath($node->ownerDocument))->query('descendant::ref[@id]', $node));
+		foreach ($refs as $ref) {
+			/** @var DOMElement $ref */
+			$origRef = $byId[$ref->getAttribute('id')] ?? null;
+			if (!$origRef || $this->childElements($ref, 'mixed-citation')) {
+				continue;
+			}
+			$origMixed = $this->childElements($origRef, 'mixed-citation');
+			$origElement = $this->childElements($origRef, 'element-citation');
+			$element = $this->childElements($ref, 'element-citation');
+			if (!$origMixed || count($origElement) !== 1 || count($element) !== 1
+				|| self::citationChanged($origElement[0], $element[0])) {
+				continue;
+			}
+			foreach ($origMixed as $mixed) {
+				$ref->appendChild($ref->ownerDocument->importNode($mixed, true));
+			}
+		}
+	}
+
+	/**
+	 * @return DOMElement[] the child elements of $parent named $name
+	 */
+	protected function childElements(DOMElement $parent, string $name): array
+	{
+		$elements = [];
+		foreach ($parent->childNodes as $child) {
+			if ($child instanceof DOMElement && $child->nodeName === $name) {
+				$elements[] = $child;
+			}
+		}
+		return $elements;
+	}
+
+	/**
+	 * Whether Texture changed an element-citation: a field with another value, or a new field with
+	 * content. The order of the fields, whitespace, empty fields and fields that Texture does not
+	 * support (it drops them, like <comment>) do not count as changes.
+	 */
+	protected static function citationChanged(DOMElement $original, DOMElement $edited): bool
+	{
+		$fields = function (DOMElement $citation): array {
+			$fields = [];
+			foreach ($citation->attributes as $attribute) {
+				if ($attribute->nodeName !== 'publication-type') {
+					$fields['@' . $attribute->nodeName][] = $attribute->nodeValue;
+				}
+			}
+			foreach ($citation->childNodes as $child) {
+				if ($child instanceof DOMElement) {
+					$value = preg_replace('/\s+/u', ' ', trim($child->textContent));
+					if ($value !== '') {
+						$fields[$child->nodeName][] = $value;
+					}
+				}
+			}
+			return array_map(function ($values) {
+				sort($values);
+				return $values;
+			}, $fields);
+		};
+		$originalFields = $fields($original);
+		foreach ($fields($edited) as $name => $values) {
+			if (($originalFields[$name] ?? null) !== $values) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Texture does not keep the <title> of the reference list (it only imports the <ref> elements): put
+	 * back the title of the stored reference list as the first child of the first ref-list of $back,
+	 * unless that ref-list already has a title.
+	 */
+	protected function keepRefListTitle(DOMNode $back, ?DOMNode $title): void
+	{
+		if (!$title) {
+			return;
+		}
+		foreach ($back->childNodes as $refList) {
+			if (!$refList instanceof DOMElement || $refList->nodeName !== 'ref-list') {
+				continue;
+			}
+			foreach ($refList->childNodes as $item) {
+				if ($item instanceof DOMElement && $item->nodeName === 'title') {
+					return;
+				}
+			}
+			$refList->insertBefore($back->ownerDocument->importNode($title, true), $refList->firstChild);
+			return;
+		}
 	}
 
 	/**
@@ -434,7 +578,7 @@ class DAR
 	 * Images of a translation are named "{lang}-{name}": rewrite the xlink:href of the graphics
 	 * that do not have the prefix yet (for example, images uploaded from Texture).
 	 */
-	public function prefixImageNames(DOMNode $fragment, string $lang): void
+	public function prefixImageNames(DOMNode $fragment, string $lang, array $keep = []): void
 	{
 		if ($lang === '') {
 			return;
@@ -444,11 +588,75 @@ class DAR
 		foreach ($xpath->query('descendant-or-self::*[self::graphic or self::inline-graphic][@xlink:href]', $fragment) as $graphic) {
 			/** @var DOMElement $graphic */
 			$href = $graphic->getAttributeNS(self::XLINK_NS, 'href');
+			if (in_array($href, $keep, true)) {
+				continue;
+			}
 			$prefixed = self::prefixImageName($href, $lang);
 			if ($prefixed !== $href) {
 				$graphic->setAttributeNS(self::XLINK_NS, 'xlink:href', $prefixed);
 			}
 		}
+	}
+
+	/**
+	 * The editable document of a translation shows the images without the "{lang}-" prefix: Texture
+	 * gives a new image a name that is not used in the document, and it has to see the names as they
+	 * will be stored (uploading "image1.png" next to "en-image1.png" would otherwise replace it).
+	 * The prefix is added again when saving (prefixImageNames). A name is left as is when the name
+	 * without the prefix is also used in the document.
+	 */
+	public function unprefixImageNames(DOMNode $fragment, string $lang): void
+	{
+		$lang = (string)self::normalizeLang($lang);
+		if ($lang === '') {
+			return;
+		}
+		$hrefs = $this->getImageHrefs($fragment);
+		$xpath = new DOMXPath($fragment->ownerDocument);
+		$xpath->registerNamespace('xlink', self::XLINK_NS);
+		foreach ($xpath->query('descendant-or-self::*[self::graphic or self::inline-graphic][@xlink:href]', $fragment) as $graphic) {
+			/** @var DOMElement $graphic */
+			$href = $graphic->getAttributeNS(self::XLINK_NS, 'href');
+			$unprefixed = self::unprefixImageName($href, $lang);
+			if ($unprefixed !== $href && !in_array($unprefixed, $hrefs, true)) {
+				$graphic->setAttributeNS(self::XLINK_NS, 'xlink:href', $unprefixed);
+			}
+		}
+	}
+
+	/**
+	 * "en-image1.png" -> "image1.png" (no change for URLs or names without the prefix).
+	 */
+	public static function unprefixImageName(string $name, string $lang): string
+	{
+		if ($name === '' || $lang === '' || preg_match('#^[a-z][a-z0-9+.-]*:#i', $name)) {
+			return $name;
+		}
+		$slash = strrpos($name, '/');
+		$dir = $slash === false ? '' : substr($name, 0, $slash + 1);
+		$base = $slash === false ? $name : substr($name, $slash + 1);
+		$prefix = strtolower($lang) . '-';
+		if (!str_starts_with(strtolower($base), $prefix) || strlen($base) === strlen($prefix)) {
+			return $name;
+		}
+		return $dir . substr($base, strlen($prefix));
+	}
+
+	/**
+	 * xlink:href of the graphics and inline graphics of a part of the document.
+	 *
+	 * @return string[]
+	 */
+	public function getImageHrefs(DOMNode $fragment): array
+	{
+		$xpath = new DOMXPath($fragment instanceof DOMDocument ? $fragment : $fragment->ownerDocument);
+		$xpath->registerNamespace('xlink', self::XLINK_NS);
+		$hrefs = [];
+		foreach ($xpath->query('descendant-or-self::*[self::graphic or self::inline-graphic][@xlink:href]', $fragment) as $graphic) {
+			/** @var DOMElement $graphic */
+			$hrefs[] = $graphic->getAttributeNS(self::XLINK_NS, 'href');
+		}
+		return array_values(array_unique($hrefs));
 	}
 
 	/**
@@ -466,39 +674,6 @@ class DAR
 			return $name;
 		}
 		return $dir . $lang . '-' . $base;
-	}
-
-	/**
-	 * Basenames (lowercase) of the images referenced outside the part of the document edited for
-	 * $lang (main article: body and back; translation: body and back of its sub-article).
-	 */
-	public function getImagesOutsidePart(string $xml, ?string $lang = null): array
-	{
-		$document = self::loadDocument($xml);
-		$xpath = new DOMXPath($document);
-		$xpath->registerNamespace('xlink', self::XLINK_NS);
-		$translation = $this->findTargetTranslation($document, $lang);
-		$parts = $translation
-			? iterator_to_array($xpath->query('body | back', $translation))
-			: iterator_to_array($xpath->query('/article/body | /article/back'));
-
-		$names = [];
-		foreach ($xpath->query('//*[self::graphic or self::inline-graphic][@xlink:href]') as $graphic) {
-			/** @var DOMElement $graphic */
-			$inPart = false;
-			for ($current = $graphic; $current && !$inPart; $current = $current->parentNode) {
-				foreach ($parts as $part) {
-					if ($current->isSameNode($part)) {
-						$inPart = true;
-						break;
-					}
-				}
-			}
-			if (!$inPart) {
-				$names[strtolower(basename($graphic->getAttributeNS(self::XLINK_NS, 'href')))] = true;
-			}
-		}
-		return array_keys($names);
 	}
 
 	/**
@@ -683,7 +858,7 @@ class DAR
 	/**
 	 * Build media info.
 	 */
-	public function createMediaInfo($request, $assets): array
+	public function createMediaInfo($request, $assets, ?string $lang = null): array
 	{
 		$infos = [];
 		$router = $request->getRouter();
@@ -715,7 +890,10 @@ class DAR
 			if (empty($asset['path'])) {
 				continue;
 			}
-			$dependentFile = $byBasename[strtolower(basename($asset['path']))] ?? null;
+			// In a translation the editor shows the images without the "{lang}-" prefix of the stored name
+			$baseName = strtolower(basename($asset['path']));
+			$dependentFile = ($lang ? ($byBasename[strtolower(self::prefixImageName($baseName, $lang))] ?? null) : null)
+				?? $byBasename[$baseName] ?? null;
 			if (!$dependentFile) {
 				continue;
 			}
