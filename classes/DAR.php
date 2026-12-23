@@ -677,39 +677,6 @@ class DAR
 	}
 
 	/**
-	 * Basenames (lowercase) of the images referenced outside the part of the document edited for
-	 * $lang (main article: body and back; translation: body and back of its sub-article).
-	 */
-	public function getImagesOutsidePart(string $xml, ?string $lang = null): array
-	{
-		$document = self::loadDocument($xml);
-		$xpath = new DOMXPath($document);
-		$xpath->registerNamespace('xlink', self::XLINK_NS);
-		$translation = $this->findTargetTranslation($document, $lang);
-		$parts = $translation
-			? iterator_to_array($xpath->query('body | back', $translation))
-			: iterator_to_array($xpath->query('/article/body | /article/back'));
-
-		$names = [];
-		foreach ($xpath->query('//*[self::graphic or self::inline-graphic][@xlink:href]') as $graphic) {
-			/** @var DOMElement $graphic */
-			$inPart = false;
-			for ($current = $graphic; $current && !$inPart; $current = $current->parentNode) {
-				foreach ($parts as $part) {
-					if ($current->isSameNode($part)) {
-						$inPart = true;
-						break;
-					}
-				}
-			}
-			if (!$inPart) {
-				$names[strtolower(basename($graphic->getAttributeNS(self::XLINK_NS, 'href')))] = true;
-			}
-		}
-		return array_keys($names);
-	}
-
-	/**
 	 * Remove the translation (sub-article) for $lang from the JATS.
 	 *
 	 * @return array{0: string, 1: string[]} the new XML and the basenames (lowercase) of the images that

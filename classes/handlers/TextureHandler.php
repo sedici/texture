@@ -204,15 +204,16 @@ class TextureHandler extends Handler
 				$fileNames[] = strtolower(DAR::prefixImageName(basename($media['fileName']), $this->lang));
 			}
 
-			// In the JATS of a publication, an image still referenced by another part of the
-			// document (another language) is kept
-			$keep = [];
-			if ($this->isPublicationJats) {
-				try {
-					$keep = $dar->getImagesOutsidePart(app()->get('file')->fs->read($submissionFile->getData('path')), $this->lang);
-				} catch (InvalidArgumentException $e) {
-					$keep = [];
-				}
+			// An image still referenced anywhere in the stored document is kept: the manuscript is saved
+			// before the images are deleted, and the history also has a "delete" for a figure that was
+			// moved (cut and paste) or whose deletion was undone. It may also be used by another language.
+			try {
+				$keep = array_map(
+					fn ($href) => strtolower(basename($href)),
+					$dar->getImageHrefs(DAR::loadDocument(app()->get('file')->fs->read($submissionFile->getData('path'))))
+				);
+			} catch (InvalidArgumentException $e) {
+				return $this->errorResponse(Response::HTTP_INTERNAL_SERVER_ERROR, $e->getMessage());
 			}
 
 			$dependentFilesIterator = Repo::submissionFile()->getCollector()
