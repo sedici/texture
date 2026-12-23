@@ -140,6 +140,8 @@ class DAR
 			$this->unprefixImageNames($editableManuscriptDom->documentElement, $documentLang);
 		}
 
+		$this->simplifyFormulas($editableManuscriptDom->documentElement, (string) $lang);
+
 		$editableXpath = new DOMXPath($editableManuscriptDom);
 		foreach ($editableXpath->query('/article/back/ref-list/ref/mixed-citation | /article/back/ref-list/ref/element-citation') as $citation) {
 			/** @var DOMElement $citation */
@@ -149,6 +151,97 @@ class DAR
 		}
 
 		return $editableManuscriptDom->saveXML();
+	}
+
+	/**
+	 * Texture only reads and writes a <tex-math> child of a formula: it loses the MathML, the images and
+	 * the <alternatives>. The formulas of $body with something else get an id, if they have none, so that
+	 * restoreFormulas() finds them when the document is saved.
+	 *
+	 * The ids are the same each time for the same document.
+	 *
+	 * @return array<string,DOMElement> formulas with content that Texture does not support, by id
+	 */
+	protected function identifyFormulas(DOMElement $body, string $lang): array
+	{
+		$xpath = new DOMXPath($body->ownerDocument);
+		$formulas = [];
+		$number = 0;
+		$prefix = 'formula-' . ($lang !== '' ? preg_replace('/[^A-Za-z0-9]+/', '-', $lang) . '-' : '');
+		foreach ($xpath->query('.//disp-formula | .//inline-formula', $body) as $formula) {
+			/** @var DOMElement $formula */
+			if (!$xpath->query('*[not(self::label or self::tex-math)]', $formula)->length && $xpath->query('tex-math', $formula)->length) {
+				continue;
+			}
+			if (!$formula->hasAttribute('id')) {
+				do {
+					$id = $prefix . ++$number;
+				} while ($xpath->query('.//*[@id="' . $id . '"]', $body)->length);
+				$formula->setAttribute('id', $id);
+			}
+			$formulas[$formula->getAttribute('id')] = $formula;
+		}
+		return $formulas;
+	}
+
+	/**
+	 * TeX that Texture shows for a formula: its own, or a mark if it has none
+	 */
+	protected function getEditableTex(DOMElement $formula): string
+	{
+		$xpath = new DOMXPath($formula->ownerDocument);
+		$tex = $xpath->query('tex-math | alternatives/tex-math', $formula)->item(0);
+		if ($tex && trim($tex->textContent) !== '') {
+			return trim($tex->textContent);
+		}
+		return $xpath->query('.//*[local-name()="math"]', $formula)->length ? '\\text{[MathML]}' : '\\text{[IMG]}';
+	}
+
+	/**
+	 * Leave the formulas of the editable document with only what Texture supports
+	 */
+	protected function simplifyFormulas(DOMElement $article, string $lang): void
+	{
+		$xpath = new DOMXPath($article->ownerDocument);
+		$body = $xpath->query('body', $article)->item(0);
+		if (!$body) {
+			return;
+		}
+		foreach ($this->identifyFormulas($body, $lang) as $formula) {
+			$tex = $this->getEditableTex($formula);
+			foreach (iterator_to_array($formula->childNodes) as $child) {
+				if ($child->nodeName !== 'label') {
+					$formula->removeChild($child);
+				}
+			}
+			$formula->appendChild($article->ownerDocument->createElement('tex-math'))
+				->appendChild($article->ownerDocument->createTextNode($tex));
+		}
+		// Texture does not open a document that has a formula with another content-type
+		foreach ($xpath->query('.//disp-formula[@content-type] | .//inline-formula[@content-type]', $body) as $formula) {
+			$formula->setAttribute('content-type', 'math/tex');
+		}
+	}
+
+	/**
+	 * Put back the stored formulas that simplifyFormulas() reduced, if their TeX was not changed
+	 */
+	protected function restoreFormulas(DOMNode $body, ?DOMNode $origBody, string $lang): void
+	{
+		if (!$body instanceof DOMElement || !$origBody instanceof DOMElement) {
+			return;
+		}
+		$formulas = $this->identifyFormulas($origBody, $lang);
+		$xpath = new DOMXPath($body->ownerDocument);
+		foreach (iterator_to_array($xpath->query('.//disp-formula[@id] | .//inline-formula[@id]', $body)) as $edited) {
+			/** @var DOMElement $edited */
+			$original = $formulas[$edited->getAttribute('id')] ?? null;
+			$tex = $xpath->query('tex-math', $edited)->item(0);
+			if (!$original || $original->nodeName !== $edited->nodeName || trim($tex ? $tex->textContent : '') !== $this->getEditableTex($original)) {
+				continue;
+			}
+			$edited->parentNode->replaceChild($original->cloneNode(true), $edited);
+		}
 	}
 
 	/**
@@ -231,10 +324,13 @@ class DAR
 		if (!$translation) {
 			$article = $origDocument->documentElement;
 			if ($editedBody) {
+				$body = $origDocument->importNode($editedBody, true);
+				$origBody = $origXpath->query('/article/body')->item(0);
+				$this->restoreFormulas($body, $origBody, (string) $lang);
 				$fragments[] = $this->replaceOrInsert(
 					$article,
-					$origXpath->query('/article/body')->item(0),
-					$origDocument->importNode($editedBody, true),
+					$origBody,
+					$body,
 					['back', 'sub-article', 'floats-group', 'response']
 				);
 			}
@@ -265,9 +361,11 @@ class DAR
 			if ($editedBody) {
 				$body = $origDocument->importNode($editedBody, true);
 				$this->prefixImageNames($body, $translationLang, array_keys($keepNames));
+				$origBody = $origXpath->query('body', $translation)->item(0);
+				$this->restoreFormulas($body, $origBody, (string) $lang);
 				$fragments[] = $this->replaceOrInsert(
 					$translation,
-					$origXpath->query('body', $translation)->item(0),
+					$origBody,
 					$body,
 					['back', 'floats-group', 'sub-article', 'response']
 				);
