@@ -16,7 +16,7 @@ This is the SEDICI fork of [pkp/texture](https://github.com/pkp/texture), based 
 
 | OJS | Branch |
 |---|---|
-| 3.5 | `migrate-to-3-5` |
+| 3.5 | `dev-3_5` |
 | 3.4 | `stable-3_4_0` |
 | 3.3 | `stable-3_3_0` |
 
@@ -27,7 +27,7 @@ The rest of this document describes the OJS 3.5 version.
 From the OJS root directory:
 
 ```bash
-git clone -b migrate-to-3-5 https://github.com/sedici/texture.git plugins/generic/texture
+git clone -b dev-3_5 https://github.com/sedici/texture.git plugins/generic/texture
 php lib/pkp/tools/installPluginVersion.php plugins/generic/texture/version.xml
 ```
 
