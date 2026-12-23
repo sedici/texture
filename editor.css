@@ -98,3 +98,23 @@ div#feedback {
     text-align: center;
     font-size: smaller;
 }
+
+/* Epigraph mark of a block quotation */
+.sc-block-quote .se-epigraph {
+    display: inline-flex;
+    align-items: center;
+    gap: .375rem;
+    margin-top: .5rem;
+    font-size: .8125rem;
+    cursor: pointer;
+    user-select: none;
+}
+
+.sc-block-quote.sm-epigraph {
+    text-align: right;
+    font-style: italic;
+}
+
+.sc-block-quote.sm-epigraph .se-epigraph {
+    font-style: normal;
+}

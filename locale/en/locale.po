@@ -149,3 +149,12 @@ msgstr "Enter the formula in TeX (for example, E = mc^2)"
 
 msgid "plugins.generic.texture.editor.readOnly"
 msgstr "You are not allowed to modify this publication: you can read the JATS, but changes can not be saved."
+
+msgid "plugins.generic.texture.editor.altText"
+msgstr "Alternative text"
+
+msgid "plugins.generic.texture.editor.altTextPlaceholder"
+msgstr "Describe the image for people who cannot see it"
+
+msgid "plugins.generic.texture.editor.epigraph"
+msgstr "Epigraph"

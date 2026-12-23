@@ -151,6 +151,9 @@ class TextureHandler extends Handler
 				'networkError' => __('plugins.generic.texture.editor.networkError'),
 				'close' => __('common.close'),
 				'enterFormula' => __('plugins.generic.texture.editor.enterFormula'),
+				'altText' => __('plugins.generic.texture.editor.altText'),
+				'altTextPlaceholder' => __('plugins.generic.texture.editor.altTextPlaceholder'),
+				'epigraph' => __('plugins.generic.texture.editor.epigraph'),
 			],
 		];
 

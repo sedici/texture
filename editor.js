@@ -42,6 +42,9 @@
 		name: 'ojs',
 		configure: function (config) {
 			config.addLabel('enter-formula', label('enterFormula'), {force: true});
+			config.addLabel('alt-text-label', label('altText'), {force: true});
+			config.addLabel('alt-text-placeholder', label('altTextPlaceholder'), {force: true});
+			config.addLabel('epigraph-label', label('epigraph'), {force: true});
 		},
 	});
 

@@ -112,3 +112,12 @@ msgstr "Escriba la fórmula en TeX (por ejemplo, E = mc^2)"
 
 msgid "plugins.generic.texture.editor.readOnly"
 msgstr "No tiene permiso para modificar esta publicación: puede leer el JATS, pero los cambios no se podrán guardar."
+
+msgid "plugins.generic.texture.editor.altText"
+msgstr "Texto alternativo"
+
+msgid "plugins.generic.texture.editor.altTextPlaceholder"
+msgstr "Describa la imagen para quienes no pueden verla"
+
+msgid "plugins.generic.texture.editor.epigraph"
+msgstr "Epígrafe de apertura"
