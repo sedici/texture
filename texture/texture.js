@@ -3368,7 +3368,8 @@
   BlockQuote.schema = {
     type: 'block-quote',
     content: substance.CONTAINER('paragraph'),
-    attrib: 'text'
+    attrib: 'text',
+    contentType: substance.STRING
   };
 
   class Body extends substance.ContainerMixin(substance.DocumentNode) {
@@ -3667,7 +3668,8 @@
   Graphic.schema = {
     type: 'graphic',
     href: substance.STRING,
-    mimeType: substance.STRING
+    mimeType: substance.STRING,
+    altText: substance.STRING
   };
 
   class Xref extends substance.InlineNode { }
@@ -9390,7 +9392,29 @@
         this._renderValue($$, 'content', { placeholder: this.getLabel('content-placeholder') }),
         this._renderValue($$, 'attrib', { placeholder: this.getLabel('attribution-placeholder') })
       );
+      // SUMARC: an epigraph is a <disp-quote content-type="epigraph">
+      const isEpigraph = node.contentType === 'epigraph';
+      if (isEpigraph) el.addClass('sm-epigraph');
+      const checkbox = $$('input').attr({ type: 'checkbox' }).ref('epigraph')
+        .on('click', substance.domHelpers.stop)
+        .on('change', this._toggleEpigraph);
+      if (isEpigraph) checkbox.attr('checked', true);
+      if (!this.context.editable) checkbox.attr('disabled', true);
+      el.append(
+        $$('label').addClass('se-epigraph').attr('contenteditable', false)
+          .on('mousedown', substance.domHelpers.stop)
+          .append(checkbox, $$('span').append(this.getLabel('epigraph-label')))
+      );
       return el
+    }
+
+    _toggleEpigraph() {
+      const node = this.props.node;
+      const value = node.contentType === 'epigraph' ? '' : 'epigraph';
+      this.context.editorSession.transaction(tx => {
+        tx.set([node.id, 'contentType'], value);
+      });
+      this.rerender();
     }
   }
 
@@ -10465,7 +10489,19 @@
         $$(SectionLabel, { label: 'label-label' }),
         $$(LabelComponent, { node }),
         // no label for the graphic
-        this._renderContent($$),
+        this._renderContent($$)
+      );
+      // SUMARC: alternative text of the image
+      const content = node.getContent();
+      if (content && content.type === 'graphic') {
+        el.append(
+          $$(SectionLabel, { label: 'alt-text-label' }),
+          renderModel($$, this, createValueModel(this.context.api, [content.id, 'altText']), {
+            placeholder: this.getLabel('alt-text-placeholder')
+          }).addClass('se-alt-text')
+        );
+      }
+      el.append(
         $$(SectionLabel, { label: 'title-label' }),
         this._renderValue($$, 'title', { placeholder: this.getLabel('title-placeholder') }).addClass('se-title'),
         $$(SectionLabel, { label: 'legend-label' }),
@@ -17178,6 +17214,9 @@
       config.addLabel('abstract-label', 'Abstract');
       config.addLabel('abstract-placeholder', 'Enter abstract');
       config.addLabel('attribution-placeholder', 'Enter attribution');
+      config.addLabel('alt-text-label', 'Alternative text');
+      config.addLabel('alt-text-placeholder', 'Describe the image for people who cannot see it');
+      config.addLabel('epigraph-label', 'Epigraph');
       config.addLabel('authors-label', 'Authors');
       config.addLabel('body-label', 'Main text');
       config.addLabel('body-placeholder', 'Write your article here.');
@@ -19105,6 +19144,7 @@
       if (attrib) {
         node.attrib = importer.annotatedText(attrib, [node.id, 'attrib']);
       }
+      node.contentType = el.attr('content-type') || '';
       node.content = pEls.map(p => {
         return importer.convertElement(p).id
       });
@@ -19113,6 +19153,9 @@
     export(node, el, exporter) {
       let $$ = exporter.$$;
       let content = node.resolve('content');
+      if (node.contentType) {
+        el.attr('content-type', node.contentType);
+      }
       el.append(
         content.map(p => {
           return exporter.convertNode(p)
@@ -19704,13 +19747,18 @@
     import(el, node) {
       node.mimeType = [el.attr('mimetype'), el.attr('mime-subtype')].join('/');
       node.href = el.attr('xlink:href');
+      const altText = findChild(el, 'alt-text');
+      node.altText = altText ? altText.text() : '';
     }
 
-    export(node, el) {
+    export(node, el, exporter) {
       let mimeData = node.mimeType.split('/');
       el.attr('mimetype', mimeData[0]);
       el.attr('mime-subtype', mimeData[1]);
       el.attr('xlink:href', node.href);
+      if (node.altText && node.altText.trim()) {
+        el.append(exporter.$$('alt-text').text(node.altText.trim()));
+      }
     }
   }
 

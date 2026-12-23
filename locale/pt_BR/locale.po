@@ -49,3 +49,12 @@ msgstr "Extrair arquivo ZIP"
 
 msgid "plugins.generic.texture.name"
 msgstr "Texture"
+
+msgid "plugins.generic.texture.editor.altText"
+msgstr "Texto alternativo"
+
+msgid "plugins.generic.texture.editor.altTextPlaceholder"
+msgstr "Descreva a imagem para quem não pode vê-la"
+
+msgid "plugins.generic.texture.editor.epigraph"
+msgstr "Epígrafe de abertura"
