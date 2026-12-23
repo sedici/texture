@@ -36,5 +36,9 @@
     <script type="text/javascript" src="{$texturePluginUrl|escape}/editor.js"></script>
 </head>
 <body>
+    {* Notices of the plugin (locked version, save errors) above the editor; the editor is mounted below *}
+    <div id="ojs-texture-notices" role="status" aria-live="polite"></div>
+    <div id="ojs-texture-app"></div>
+    <script type="application/json" id="ojs-texture-settings">{$editorSettings}</script>
 </body>
 </html>
